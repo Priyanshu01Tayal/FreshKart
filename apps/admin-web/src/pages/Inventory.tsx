@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, PackageX, CheckCircle, Search, RefreshCw } from 'lucide-react';
 import type { Database } from '@freshkart/shared';
+import { resolveStorageImageUrl } from '../services/storageService';
 
 type Product = Database['public']['Tables']['products']['Row'];
 type Category = Database['public']['Tables']['categories']['Row'];
@@ -174,7 +175,7 @@ export const Inventory: React.FC<InventoryProps> = ({
                       <td className="py-3 px-4">
                         <div className="flex items-center space-x-3">
                           <img
-                            src={p.image_url || 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100'}
+                            src={resolveStorageImageUrl(p.image_url) || 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100'}
                             alt={p.name}
                             className="h-10 w-10 rounded-lg object-cover border border-gray-100"
                           />

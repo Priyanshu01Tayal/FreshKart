@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -22,14 +22,19 @@ import {
   Store,
   Bike,
   Sparkles,
+  Calendar,
+  Clock,
+  Navigation,
 } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
+import * as Location from 'expo-location';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { colors } from '../src/theme/colors';
 import { useCartStore } from '../src/store/useCartStore';
 import { useStoreSettings } from '../src/hooks/useStoreSettings';
-import { useAuthStore } from '../src/store/useAuthStore';
+import { useAuthStore, isProfileComplete } from '../src/store/useAuthStore';
 import { useAddresses } from '../src/hooks/useAddresses';
 import { useServiceability } from '../src/hooks/useServiceability';
+import { AddressCard } from '../src/components/AddressCard';
 import { supabase } from '../src/services/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -39,24 +44,116 @@ export default function CheckoutScreen() {
   const router = useRouter();
 
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const user = useAuthStore((state) => state.user);
+  const profile = useAuthStore((state) => state.profile);
   const items = useCartStore((state) => state.items);
   const subtotal = useCartStore((state) => state.getSubtotal());
   const itemCount = useCartStore((state) => state.getItemCount());
   const clearCart = useCartStore((state) => state.clearCart);
 
   const { settings, loading: settingsLoading } = useStoreSettings();
-  const { selectedAddress, loading: addressesLoading } = useAddresses();
+  const {
+    addresses,
+    selectedAddress,
+    selectedAddressId,
+    setSelectedAddressId,
+    loading: addressesLoading,
+    refetch: refetchAddresses,
+    submitGpsCoordinates,
+  } = useAddresses();
 
-  // Serviceability check based on server allowlist and store radius
+  // Refresh saved addresses whenever returning from /addresses screen
+  useFocusEffect(
+    React.useCallback(() => {
+      if (isAuthenticated) {
+        void refetchAddresses();
+      }
+    }, [isAuthenticated, refetchAddresses])
+  );
+
+  // Serviceability check based on server allowlist, GPS coordinates, and store radius
   const serviceability = useServiceability(selectedAddress, settings);
 
   // Form State
   const [customerNotes, setCustomerNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isCapturingGps, setIsCapturingGps] = useState<boolean>(false);
+  const [gpsMessage, setGpsMessage] = useState<string | null>(null);
+  const autoGpsTriedForRef = useRef<string | null>(null);
 
   // Persisted idempotency key across retries, network timeouts, and app restarts
   const [persistedKey, setPersistedKey] = useState<string>('');
+
+  const handleCaptureCurrentLocation = async (targetAddressId?: string) => {
+    const addrId = targetAddressId || selectedAddress?.id;
+    if (!addrId || isCapturingGps) return;
+
+    setIsCapturingGps(true);
+    setGpsMessage('Requesting location permission...');
+    setErrorMessage(null);
+
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setGpsMessage('Location permission denied. Please enable foreground location access to continue.');
+        return;
+      }
+
+      const servicesEnabled = await Location.hasServicesEnabledAsync();
+      if (!servicesEnabled) {
+        setGpsMessage('GPS / Location services are disabled. Please turn on Location in device settings.');
+        return;
+      }
+
+      setGpsMessage('Capturing current GPS coordinates...');
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+      });
+
+      if (!position?.coords) {
+        setGpsMessage('Could not determine your GPS coordinates. Please try again.');
+        return;
+      }
+
+      const lat = Number(position.coords.latitude.toFixed(7));
+      const lon = Number(position.coords.longitude.toFixed(7));
+      const acc = typeof position.coords.accuracy === 'number'
+        ? Math.round(position.coords.accuracy * 10) / 10
+        : null;
+
+      const res = await submitGpsCoordinates(addrId, lat, lon, acc);
+      if (!res.success) {
+        setGpsMessage(res.message || 'Failed to save GPS coordinates.');
+      } else {
+        setGpsMessage(acc !== null ? `GPS captured (±${acc}m accuracy)` : 'GPS location updated');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to capture GPS location';
+      setGpsMessage(`GPS error: ${msg}`);
+    } finally {
+      setIsCapturingGps(false);
+    }
+  };
+
+  // Clear transient GPS feedback whenever customer switches delivery address
+  useEffect(() => {
+    setGpsMessage(null);
+    setErrorMessage(null);
+  }, [selectedAddressId]);
+
+  // Automatically request foreground GPS during checkout if selected address has no coordinates
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      selectedAddress &&
+      (selectedAddress.latitude === null || selectedAddress.longitude === null) &&
+      autoGpsTriedForRef.current !== selectedAddress.id
+    ) {
+      autoGpsTriedForRef.current = selectedAddress.id;
+      void handleCaptureCurrentLocation(selectedAddress.id);
+    }
+  }, [isAuthenticated, selectedAddress]);
 
   useEffect(() => {
     let active = true;
@@ -81,27 +178,51 @@ export default function CheckoutScreen() {
     };
   }, []);
 
-  const standardDeliveryFee = settings?.standard_delivery_fee ?? 25;
-  const freeDeliveryThreshold = settings?.free_delivery_threshold ?? 299;
-  const minOrderValue = settings?.min_order_value ?? 99;
+  const minOrderValue = settings?.min_order_value ?? 501;
+  const freeDeliveryKm = settings?.free_delivery_km ?? 5.0;
+  const perKmFee = settings?.per_km_fee_beyond_free_km ?? 15;
 
-  const deliveryFee = subtotal >= freeDeliveryThreshold ? 0 : standardDeliveryFee;
+  // Calculate distance-based delivery fee: CEIL(distance - 5.0) * 15
+  let deliveryFee = 0;
+  if (serviceability.distanceKm !== null && serviceability.distanceKm > freeDeliveryKm) {
+    deliveryFee = Math.ceil(serviceability.distanceKm - freeDeliveryKm) * perKmFee;
+  }
   const total = subtotal + deliveryFee;
   const isBelowMinOrder = subtotal < minOrderValue;
-  const freeDeliveryGap = freeDeliveryThreshold - subtotal;
 
   const isStoreOpen = settings?.is_store_open ?? true;
   const isDeliveryAvailable = settings?.is_delivery_available ?? true;
 
-  // Protect route
+  // Check weekly holiday closure in Asia/Kolkata timezone (ISO: 1=Mon ... 6=Sat, 7=Sun)
+  const isClosedToday = useMemo(() => {
+    try {
+      const now = new Date();
+      const istOffsetMs = 5.5 * 60 * 60 * 1000;
+      const istDate = new Date(now.getTime() + (now.getTimezoneOffset() * 60 * 1000) + istOffsetMs);
+      const jsDay = istDate.getDay(); // 0=Sun..6=Sat
+      const isoDay = jsDay === 0 ? 7 : jsDay; // 1=Mon..7=Sun
+      const closedDays = settings?.closed_days_of_week ?? [6];
+      const isFestival = settings?.is_festival_season ?? false;
+      return closedDays.includes(isoDay) && !isFestival;
+    } catch {
+      return false;
+    }
+  }, [settings?.closed_days_of_week, settings?.is_festival_season]);
+
+  // Protect route: require authentication and completed profile (name + mobile number)
   useEffect(() => {
     if (!isAuthenticated) {
       router.replace({
         pathname: '/(auth)/login',
         params: { returnTo: '/checkout' },
       });
+    } else if (!isProfileComplete(profile, user)) {
+      router.replace({
+        pathname: '/complete-profile',
+        params: { returnTo: '/checkout' },
+      });
     }
-  }, [isAuthenticated, router]);
+  }, [isAuthenticated, profile, user, router]);
 
   if (!isAuthenticated) {
     return (
@@ -135,12 +256,21 @@ export default function CheckoutScreen() {
     !isBelowMinOrder &&
     isStoreOpen &&
     isDeliveryAvailable &&
+    !isClosedToday &&
     items.length > 0 &&
     !isSubmitting;
 
   const handlePlaceOrder = async () => {
     if (!selectedAddress) {
       Alert.alert('Address Required', 'Please select or add a delivery address to proceed.');
+      return;
+    }
+
+    if (isClosedToday) {
+      Alert.alert(
+        'Store Closed',
+        'FreshKart is closed on Saturdays. We will be happy to serve you tomorrow!'
+      );
       return;
     }
 
@@ -230,6 +360,15 @@ export default function CheckoutScreen() {
     <SafeAreaView style={styles.container} edges={['bottom']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {/* Store Closed / Paused Alerts */}
+        {isClosedToday && (
+          <View style={styles.alertBanner}>
+            <Calendar color={colors.danger} size={18} />
+            <Text style={styles.alertBannerText}>
+              FreshKart is closed on Saturdays. We will be happy to serve you tomorrow!
+            </Text>
+          </View>
+        )}
+
         {!isStoreOpen && (
           <View style={styles.alertBanner}>
             <Store color={colors.danger} size={18} />
@@ -262,11 +401,16 @@ export default function CheckoutScreen() {
             <MapPin color={colors.primary} size={18} />
             <Text style={styles.cardTitle}>Delivery Address</Text>
             <TouchableOpacity
-              onPress={() => router.push('/addresses')}
+              onPress={() =>
+                router.push({
+                  pathname: '/addresses',
+                  params: { mode: 'select', returnTo: '/checkout' },
+                })
+              }
               style={styles.changeAddressBtn}
             >
               <Text style={styles.changeAddressText}>
-                {selectedAddress ? 'Change' : 'Add'}
+                {selectedAddress ? 'Manage / Change' : 'Add'}
               </Text>
               <ChevronRight color={colors.primary} size={14} />
             </TouchableOpacity>
@@ -290,6 +434,56 @@ export default function CheckoutScreen() {
                 {selectedAddress.city}, {selectedAddress.state} - {selectedAddress.pincode}
               </Text>
 
+              {/* GPS Location Status & Refresh Control */}
+              {selectedAddress.latitude !== null && selectedAddress.longitude !== null ? (
+                <View style={styles.verifiedAddressPill}>
+                  <ShieldCheck color={colors.primary} size={14} />
+                  <Text style={styles.verifiedAddressText}>
+                    GPS Captured {serviceability.distanceKm !== null ? `• ${serviceability.distanceKm} km from store` : ''}
+                    {selectedAddress.gps_accuracy ? ` (±${Math.round(Number(selectedAddress.gps_accuracy))}m)` : ''}
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.verifyBtnInline}
+                    onPress={() => handleCaptureCurrentLocation(selectedAddress.id)}
+                    disabled={isCapturingGps}
+                  >
+                    {isCapturingGps ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <Text style={styles.verifyBtnInlineText}>Refresh GPS</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={styles.unverifiedActionCard}>
+                  <View style={styles.unverifiedTextGroup}>
+                    <Navigation color="#92400E" size={15} />
+                    <Text style={styles.unverifiedPromptText}>
+                      {isCapturingGps
+                        ? (gpsMessage || 'Capturing GPS location...')
+                        : (gpsMessage || 'GPS location required to calculate delivery charges and dispatch.')}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.verifyBtnInline}
+                    onPress={() => handleCaptureCurrentLocation(selectedAddress.id)}
+                    disabled={isCapturingGps}
+                  >
+                    {isCapturingGps ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <Text style={styles.verifyBtnInlineText}>Use Current Location</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {gpsMessage && selectedAddress.latitude !== null && selectedAddress.longitude !== null && (
+                <Text style={[styles.landmarkText, { marginTop: 4, color: colors.primaryDark }]}>
+                  {gpsMessage}
+                </Text>
+              )}
+
               {/* Server-Gated Serviceability Check Indicator */}
               {!serviceability.isServiceable && (
                 <View style={styles.unserviceablePill}>
@@ -299,11 +493,33 @@ export default function CheckoutScreen() {
                   </Text>
                 </View>
               )}
+              {/* Inline Saved Address Switcher when customer has multiple saved addresses */}
+              {addresses.length > 1 && (
+                <View style={styles.switcherSection}>
+                  <Text style={styles.switcherTitle}>
+                    Switch Saved Address ({addresses.length})
+                  </Text>
+                  {addresses.map((addr) => (
+                    <AddressCard
+                      key={addr.id}
+                      address={addr}
+                      selectable
+                      isSelected={selectedAddressId === addr.id}
+                      onSelect={() => setSelectedAddressId(addr.id)}
+                    />
+                  ))}
+                </View>
+              )}
             </View>
           ) : (
             <TouchableOpacity
               style={styles.noAddressBox}
-              onPress={() => router.push('/addresses')}
+              onPress={() =>
+                router.push({
+                  pathname: '/addresses',
+                  params: { mode: 'select', returnTo: '/checkout' },
+                })
+              }
               activeOpacity={0.7}
             >
               <Plus color={colors.primary} size={20} />
@@ -361,23 +577,18 @@ export default function CheckoutScreen() {
             </View>
           </View>
           <Text style={styles.codNote}>
-            Pay in cash to your delivery partner upon package handover. No online payment required in V1.
+            Pay in cash upon delivery at your doorstep. Only Cash on Delivery (COD) is supported.
           </Text>
         </View>
 
-        {/* Free Delivery / Threshold Progress */}
-        {freeDeliveryGap > 0 ? (
-          <View style={styles.freeDeliveryBanner}>
+        {/* Distance Pricing Delivery Status */}
+        {serviceability.distanceKm !== null && (
+          <View style={serviceability.distanceKm <= freeDeliveryKm ? styles.freeDeliveryUnlocked : styles.freeDeliveryBanner}>
             <Sparkles color={colors.primary} size={16} />
-            <Text style={styles.freeDeliveryText}>
-              Add ₹{freeDeliveryGap.toFixed(2)} more to unlock <Text style={styles.boldText}>FREE delivery</Text>!
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.freeDeliveryUnlocked}>
-            <Sparkles color={colors.primary} size={16} />
-            <Text style={styles.freeDeliveryUnlockedText}>
-              🎉 You have unlocked <Text style={styles.boldText}>FREE delivery</Text>!
+            <Text style={serviceability.distanceKm <= freeDeliveryKm ? styles.freeDeliveryUnlockedText : styles.freeDeliveryText}>
+              {serviceability.distanceKm <= freeDeliveryKm
+                ? `Free Delivery applied! (${serviceability.distanceKm} km from store)`
+                : `Distance: ${serviceability.distanceKm} km • ₹${perKmFee} per started km beyond ${freeDeliveryKm} km (Max radius: ${settings?.delivery_radius_km ?? 10} km)`}
             </Text>
           </View>
         )}
@@ -390,7 +601,9 @@ export default function CheckoutScreen() {
             <Text style={styles.billVal}>₹{subtotal.toFixed(2)}</Text>
           </View>
           <View style={styles.billRow}>
-            <Text style={styles.billLabel}>Standard Delivery Fee</Text>
+            <Text style={styles.billLabel}>
+              Delivery Fee {serviceability.distanceKm !== null ? `(${serviceability.distanceKm} km)` : ''}
+            </Text>
             <Text style={[styles.billVal, deliveryFee === 0 && styles.freeFeeText]}>
               {deliveryFee === 0 ? 'FREE' : `₹${deliveryFee.toFixed(2)}`}
             </Text>
@@ -586,6 +799,58 @@ const styles = StyleSheet.create({
     color: colors.text,
     marginTop: 2,
   },
+  verifiedAddressPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.primaryLight,
+    padding: 8,
+    borderRadius: 8,
+    marginTop: 8,
+  },
+  verifiedAddressText: {
+    fontSize: 11,
+    color: colors.primaryDark,
+    fontWeight: '700',
+    flex: 1,
+  },
+  unverifiedActionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    padding: 10,
+    borderRadius: 10,
+    marginTop: 8,
+    gap: 8,
+  },
+  unverifiedTextGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  unverifiedPromptText: {
+    fontSize: 11,
+    color: '#92400E',
+    fontWeight: '700',
+    flex: 1,
+  },
+  verifyBtnInline: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  verifyBtnInlineText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primary,
+  },
   unserviceablePill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -617,6 +882,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: colors.primary,
+  },
+  switcherSection: {
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+  },
+  switcherTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 4,
   },
   itemSummaryRow: {
     flexDirection: 'row',

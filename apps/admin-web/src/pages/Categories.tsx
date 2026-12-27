@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Plus, Edit2, Trash2, Layers, AlertCircle } from 'lucide-react';
+import { Plus, Edit2, Trash2, Layers, AlertCircle, AlertTriangle, ArrowRight } from 'lucide-react';
 import type { Database } from '@freshkart/shared';
+import { resolveStorageImageUrl } from '../services/storageService';
 
 type Category = Database['public']['Tables']['categories']['Row'];
 type Product = Database['public']['Tables']['products']['Row'];
@@ -10,7 +11,7 @@ interface CategoriesProps {
   products: Product[];
   onCreateCategory: (cat: Omit<Category, 'id' | 'created_at' | 'updated_at'>) => Promise<void>;
   onUpdateCategory: (id: string, updates: Partial<Category>) => Promise<void>;
-  onDeleteCategory: (id: string) => Promise<void>;
+  onDeleteCategory: (id: string, reassignToCategoryId?: string) => Promise<void>;
   isLoading: boolean;
 }
 
@@ -24,6 +25,8 @@ export const Categories: React.FC<CategoriesProps> = ({
 }) => {
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [deletingCategory, setDeletingCategory] = useState<Category | null>(null);
+  const [reassignTargetId, setReassignTargetId] = useState<string>('');
   const [formData, setFormData] = useState({
     name: '',
     slug: '',
@@ -32,7 +35,9 @@ export const Categories: React.FC<CategoriesProps> = ({
     is_active: true,
   });
   const [error, setError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const openCreateModal = () => {
     setModalMode('create');
@@ -110,13 +115,47 @@ export const Categories: React.FC<CategoriesProps> = ({
     }
   };
 
+  const handleDeletePrompt = (cat: Category) => {
+    setDeletingCategory(cat);
+    setDeleteError(null);
+    const otherCategories = categories.filter((c) => c.id !== cat.id);
+    setReassignTargetId(otherCategories[0]?.id || '');
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingCategory) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+
+    const linkedProducts = products.filter((p) => p.category_id === deletingCategory.id);
+    try {
+      if (linkedProducts.length > 0) {
+        if (!reassignTargetId) {
+          setDeleteError('Please select a target category to reassign active products to before deleting.');
+          setIsDeleting(false);
+          return;
+        }
+        await onDeleteCategory(deletingCategory.id, reassignTargetId);
+      } else {
+        await onDeleteCategory(deletingCategory.id);
+      }
+      setDeletingCategory(null);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete category';
+      setDeleteError(msg);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {/* Title */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#17251C]">Category Hierarchy</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#17251C]">Store Categories</h1>
           <p className="text-sm text-gray-500">
-            Organize departments, banners, and visual grouping for the customer mobile app.
+            Organize catalog inventory into departments, display order, and customer-facing tags.
           </p>
         </div>
         <button
@@ -134,28 +173,36 @@ export const Categories: React.FC<CategoriesProps> = ({
         </div>
       ) : categories.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-gray-200 bg-white p-12 text-center text-sm text-gray-400">
-          No categories found. Create your first category above.
+          No categories found. Create a category to start organizing grocery inventory.
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {categories
+            .slice()
             .sort((a, b) => a.sort_order - b.sort_order)
             .map((cat) => {
               const productCount = products.filter((p) => p.category_id === cat.id).length;
+
               return (
                 <div
                   key={cat.id}
                   className="flex flex-col justify-between rounded-2xl border border-[#E0EFE4] bg-white p-5 shadow-xs hover:shadow-sm transition"
                 >
                   <div className="flex items-start space-x-3">
-                    <img
-                      src={cat.image_url || 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=200'}
-                      alt={cat.name}
-                      className="h-14 w-14 rounded-xl object-cover border border-gray-100 shrink-0"
-                    />
-                    <div className="flex-1">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#EAF7EE] text-[#168447] overflow-hidden">
+                      {resolveStorageImageUrl(cat.image_url) ? (
+                        <img
+                          src={resolveStorageImageUrl(cat.image_url) || undefined}
+                          alt={cat.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Layers className="h-6 w-6" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-bold text-[#17251C]">{cat.name}</span>
+                        <p className="text-sm font-bold text-[#17251C] truncate">{cat.name}</p>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                             cat.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-500'
@@ -182,7 +229,7 @@ export const Categories: React.FC<CategoriesProps> = ({
                         <Edit2 className="h-4 w-4" />
                       </button>
                       <button
-                        onClick={() => onDeleteCategory(cat.id)}
+                        onClick={() => handleDeletePrompt(cat)}
                         className="p-1 text-gray-400 hover:text-red-600 transition"
                         title="Delete category"
                       >
@@ -196,7 +243,7 @@ export const Categories: React.FC<CategoriesProps> = ({
         </div>
       )}
 
-      {/* Modal */}
+      {/* Modal: Create/Edit Category */}
       {modalMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl">
@@ -250,27 +297,28 @@ export const Categories: React.FC<CategoriesProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Sort Order Index</label>
-                <input
-                  type="number"
-                  value={formData.sort_order}
-                  onChange={(e) => setFormData({ ...formData, sort_order: parseInt(e.target.value, 10) || 1 })}
-                  className="w-full rounded-xl border border-gray-200 p-2 text-xs outline-none focus:border-[#168447]"
-                />
-              </div>
-
-              <div className="flex items-center space-x-2 pt-2">
-                <input
-                  type="checkbox"
-                  id="catActive"
-                  checked={formData.is_active}
-                  onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
-                  className="rounded text-[#168447] focus:ring-[#168447]"
-                />
-                <label htmlFor="catActive" className="font-semibold text-gray-700">
-                  Visible to Customers
-                </label>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Sort Order</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={formData.sort_order}
+                    onChange={(e) => setFormData({ ...formData, sort_order: parseInt(e.target.value) || 1 })}
+                    className="w-full rounded-xl border border-gray-200 p-2 text-xs outline-none focus:border-[#168447]"
+                  />
+                </div>
+                <div className="flex items-center pt-5">
+                  <label className="flex items-center space-x-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.is_active}
+                      onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
+                      className="rounded border-gray-300 text-[#168447] focus:ring-[#168447]"
+                    />
+                    <span className="font-semibold text-gray-700">Active</span>
+                  </label>
+                </div>
               </div>
 
               <div className="mt-6 flex justify-end space-x-2 pt-3 border-t border-gray-100">
@@ -293,7 +341,124 @@ export const Categories: React.FC<CategoriesProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal: Delete Category & Product Reassignment */}
+      {deletingCategory && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl">
+            <div className="flex items-start space-x-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#17251C]">
+                  Delete Category: {deletingCategory.name}
+                </h3>
+                <p className="mt-1 text-xs text-gray-500">
+                  Ensure grocery catalog integrity before department removal.
+                </p>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="mt-4 flex items-start space-x-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 border border-red-200">
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            {(() => {
+              const linkedCount = products.filter((p) => p.category_id === deletingCategory.id).length;
+              const otherCategories = categories.filter((c) => c.id !== deletingCategory.id);
+
+              if (linkedCount > 0) {
+                return (
+                  <div className="mt-4 space-y-4 text-xs">
+                    <div className="rounded-xl bg-amber-50 p-3.5 border border-amber-200 text-amber-900 space-y-1">
+                      <p className="font-bold">
+                        Protected Constraint: {linkedCount} product(s) linked
+                      </p>
+                      <p className="text-[11px] text-amber-800">
+                        This category cannot be deleted directly because grocery items reference it.
+                        FreshKart strictly prevents accidental cascade deletion of grocery products.
+                        Reassign these products to another category to proceed.
+                      </p>
+                    </div>
+
+                    {otherCategories.length > 0 ? (
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1.5">
+                          Reassign {linkedCount} product(s) to:
+                        </label>
+                        <select
+                          value={reassignTargetId}
+                          onChange={(e) => setReassignTargetId(e.target.value)}
+                          className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
+                        >
+                          {otherCategories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} (/{c.slug})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-red-600 font-semibold">
+                        No other categories exist to reassign products to. Please create a replacement category first.
+                      </p>
+                    )}
+
+                    <div className="mt-6 flex justify-end space-x-2 pt-3 border-t border-gray-100">
+                      <button
+                        type="button"
+                        onClick={() => setDeletingCategory(null)}
+                        className="rounded-xl border border-gray-200 px-4 py-2 font-semibold text-gray-600 hover:bg-gray-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmDelete}
+                        disabled={isDeleting || otherCategories.length === 0}
+                        className="rounded-xl bg-amber-600 px-5 py-2 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        {isDeleting ? 'Reassigning & Deleting...' : `Reassign & Delete`}
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="mt-4 space-y-4 text-xs">
+                  <p className="text-gray-600">
+                    This category has no linked products. Are you sure you want to permanently delete{' '}
+                    <strong className="text-[#17251C]">"{deletingCategory.name}"</strong>?
+                  </p>
+
+                  <div className="mt-6 flex justify-end space-x-2 pt-3 border-t border-gray-100">
+                    <button
+                      type="button"
+                      onClick={() => setDeletingCategory(null)}
+                      className="rounded-xl border border-gray-200 px-4 py-2 font-semibold text-gray-600 hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmDelete}
+                      disabled={isDeleting}
+                      className="rounded-xl bg-red-600 px-5 py-2 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      {isDeleting ? 'Deleting...' : 'Delete Category'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
-

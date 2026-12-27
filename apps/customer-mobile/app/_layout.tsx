@@ -65,7 +65,17 @@ export default function RootLayout() {
           options={{
             presentation: 'modal',
             headerShown: true,
-            title: 'Verify Mobile Number',
+            title: 'Verify Email Address',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="complete-profile"
+          options={{
+            headerShown: true,
+            title: 'Complete Your Profile',
             headerTintColor: colors.text,
             headerStyle: { backgroundColor: colors.surface },
             headerShadowVisible: false,

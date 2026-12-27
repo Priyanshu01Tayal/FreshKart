@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
 import { Plus, Minus, Package } from 'lucide-react-native';
 import { colors } from '../theme/colors';
 import { useCartStore } from '../store/useCartStore';
+import { resolveImageUrl } from '../utils/resolveImageUrl';
 import type { Database } from '@freshkart/shared';
 
 type Product = Database['public']['Tables']['products']['Row'];
@@ -20,6 +21,11 @@ interface ProductCardProps {
 
 export function ProductCard({ product }: ProductCardProps) {
   const [imageError, setImageError] = useState(false);
+  const resolvedImageUrl = resolveImageUrl(product.image_url);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [resolvedImageUrl]);
 
   // Directly observe cart item quantity for this specific product
   const cartQuantity = useCartStore((state) => state.getItemQuantity(product.id));
@@ -85,9 +91,9 @@ export function ProductCard({ product }: ProductCardProps) {
 
       {/* Product Image / Placeholder */}
       <View style={styles.imageContainer}>
-        {product.image_url && !imageError ? (
+        {resolvedImageUrl && !imageError ? (
           <Image
-            source={{ uri: product.image_url }}
+            source={{ uri: resolvedImageUrl }}
             style={[styles.image, isOutOfStock && styles.fadedImage]}
             resizeMode="contain"
             onError={() => setImageError(true)}

@@ -9,7 +9,10 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.freshkart.customer"
+      "bundleIdentifier": "com.freshkart.customer",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "FreshKart uses your location to verify your grocery delivery address coordinates for accurate dispatch."
+      }
     },
     "android": {
       "package": "com.freshkart.customer",
@@ -20,7 +23,9 @@
       },
       "permissions": [
         "INTERNET",
-        "ACCESS_NETWORK_STATE"
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
       ]
     },
     "plugins": [

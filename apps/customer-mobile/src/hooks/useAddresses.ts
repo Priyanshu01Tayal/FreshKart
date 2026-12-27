@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { create } from 'zustand';
 import type { Database } from '@freshkart/shared';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { useAuthStore } from '../store/useAuthStore';
@@ -19,21 +20,54 @@ export interface AddressInput {
   is_default?: boolean;
   latitude?: number | null;
   longitude?: number | null;
+  gps_accuracy?: number | null;
 }
+
+interface AddressSelectionState {
+  selectedAddressId: string | null;
+  setSelectedAddressId: (id: string | null) => void;
+}
+
+/**
+ * Shared selection state so selecting an address in /addresses immediately
+ * reflects in /checkout (and vice versa) across separate hook instances.
+ */
+export const useAddressSelectionStore = create<AddressSelectionState>((set) => ({
+  selectedAddressId: null,
+  setSelectedAddressId: (id) => set({ selectedAddressId: id }),
+}));
 
 export function useAddresses() {
   const user = useAuthStore((state) => state.user);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
 
+  const selectedAddressId = useAddressSelectionStore((state) => state.selectedAddressId);
+  const setSelectedAddressId = useAddressSelectionStore((state) => state.setSelectedAddressId);
+
   const [addresses, setAddresses] = useState<Address[]>([]);
-  const [selectedAddress, setSelectedAddress] = useState<Address | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedAddress = useMemo(() => {
+    if (addresses.length === 0) return null;
+    if (selectedAddressId) {
+      const matched = addresses.find((a) => a.id === selectedAddressId);
+      if (matched) return matched;
+    }
+    return addresses.find((a) => a.is_default) || addresses[0] || null;
+  }, [addresses, selectedAddressId]);
+
+  const setSelectedAddress = useCallback(
+    (addr: Address | null) => {
+      setSelectedAddressId(addr ? addr.id : null);
+    },
+    [setSelectedAddressId]
+  );
 
   const fetchAddresses = useCallback(async () => {
     if (!isAuthenticated || !user || !isSupabaseConfigured) {
       setAddresses([]);
-      setSelectedAddress(null);
+      setSelectedAddressId(null);
       setLoading(false);
       return;
     }
@@ -56,16 +90,19 @@ export function useAddresses() {
       const list = data || [];
       setAddresses(list);
 
-      // Default selected address to whichever is marked is_default, or the first in list
-      const defaultAddr = list.find((a) => a.is_default) || list[0] || null;
-      setSelectedAddress((prev) => (prev ? list.find((a) => a.id === prev.id) || defaultAddr : defaultAddr));
+      const currentId = useAddressSelectionStore.getState().selectedAddressId;
+      const stillExists = currentId ? list.some((a) => a.id === currentId) : false;
+      if (!stillExists) {
+        const defaultAddr = list.find((a) => a.is_default) || list[0] || null;
+        setSelectedAddressId(defaultAddr ? defaultAddr.id : null);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to fetch addresses';
       setError(msg);
     } finally {
       setLoading(false);
     }
-  }, [user, isAuthenticated]);
+  }, [user, isAuthenticated, setSelectedAddressId]);
 
   useEffect(() => {
     fetchAddresses();
@@ -119,6 +156,7 @@ export function useAddresses() {
         pincode,
         latitude: input.latitude ?? null,
         longitude: input.longitude ?? null,
+        gps_accuracy: input.gps_accuracy ?? null,
         is_default: makeDefault,
       };
 
@@ -132,10 +170,10 @@ export function useAddresses() {
         throw insertErr;
       }
 
-      await fetchAddresses();
       if (data) {
-        setSelectedAddress(data);
+        setSelectedAddressId(data.id);
       }
+      await fetchAddresses();
       return { success: true, data };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save address';
@@ -177,6 +215,7 @@ export function useAddresses() {
       if (input.is_default !== undefined) updates.is_default = input.is_default;
       if (input.latitude !== undefined) updates.latitude = input.latitude;
       if (input.longitude !== undefined) updates.longitude = input.longitude;
+      if (input.gps_accuracy !== undefined) updates.gps_accuracy = input.gps_accuracy;
 
       const { data, error: updateErr } = await supabase
         .from('addresses')
@@ -190,6 +229,9 @@ export function useAddresses() {
         throw updateErr;
       }
 
+      if (input.is_default && data) {
+        setSelectedAddressId(data.id);
+      }
       await fetchAddresses();
       return { success: true, data };
     } catch (err) {
@@ -216,6 +258,9 @@ export function useAddresses() {
         throw delErr;
       }
 
+      if (useAddressSelectionStore.getState().selectedAddressId === id) {
+        setSelectedAddressId(null);
+      }
       await fetchAddresses();
       return { success: true };
     } catch (err) {
@@ -230,10 +275,28 @@ export function useAddresses() {
     return updateAddress(id, { is_default: true });
   };
 
+  const submitGpsCoordinates = async (
+    id: string,
+    latitude: number,
+    longitude: number,
+    gpsAccuracy?: number | null
+  ): Promise<{ success: boolean; message?: string }> => {
+    const res = await updateAddress(id, { latitude, longitude, gps_accuracy: gpsAccuracy ?? null });
+    if (res.success) {
+      return {
+        success: true,
+        message: 'GPS location updated successfully.',
+      };
+    }
+    return res;
+  };
+
   return {
     addresses,
     selectedAddress,
+    selectedAddressId: selectedAddress?.id ?? null,
     setSelectedAddress,
+    setSelectedAddressId,
     loading,
     error,
     refetch: fetchAddresses,
@@ -241,6 +304,6 @@ export function useAddresses() {
     updateAddress,
     deleteAddress,
     setDefaultAddress,
+    submitGpsCoordinates,
   };
 }
-

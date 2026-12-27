@@ -23,6 +23,7 @@ import { colors } from '../../src/theme/colors';
 import { useOrders, OrderWithSummary } from '../../src/hooks/useOrders';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import type { OrderStatus, CodStatus } from '@freshkart/shared';
+import { ORDER_STATUS_LABELS } from '@freshkart/shared';
 
 function getStatusBadgeStyle(status: OrderStatus) {
   switch (status) {
@@ -46,11 +47,11 @@ function getStatusBadgeStyle(status: OrderStatus) {
 function getCodBadgeStyle(codStatus: CodStatus) {
   switch (codStatus) {
     case 'PENDING_COLLECTION':
-      return { text: 'Cash Pending', color: '#B45309' };
+      return { text: 'Payment Pending', color: '#B45309' };
     case 'HELD_BY_PARTNER':
-      return { text: 'Cash Paid to Rider', color: '#15803D' };
+      return { text: 'Collected (Pending)', color: '#15803D' };
     case 'SETTLED_WITH_ADMIN':
-      return { text: 'COD Settled', color: '#047857' };
+      return { text: 'Cash Received', color: '#047857' };
     default:
       return { text: codStatus, color: colors.textMuted };
   }
@@ -71,7 +72,7 @@ export default function OrdersScreen() {
           <LogIn color={colors.primary} size={48} />
           <Text style={styles.emptyTitle}>Login to View Orders</Text>
           <Text style={styles.emptySubtitle}>
-            Sign in with your mobile number to view past orders and track active deliveries.
+            Sign in with your email address to view past orders and track active deliveries.
           </Text>
           <TouchableOpacity
             style={styles.actionBtn}
@@ -119,7 +120,7 @@ export default function OrdersScreen() {
             ]}
           >
             <Text style={[styles.statusPillText, { color: statusStyle.text }]}>
-              {item.status.replace(/_/g, ' ')}
+              {ORDER_STATUS_LABELS[item.status] || item.status.replace(/_/g, ' ')}
             </Text>
           </View>
         </View>

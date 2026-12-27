@@ -24,7 +24,7 @@ import {
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { colors } from '../../src/theme/colors';
-import { useAuthStore } from '../../src/store/useAuthStore';
+import { useAuthStore, isValidIndianPhone } from '../../src/store/useAuthStore';
 import { useAddresses } from '../../src/hooks/useAddresses';
 import { useCartStore } from '../../src/store/useCartStore';
 
@@ -40,24 +40,33 @@ export default function ProfileScreen() {
   const { addresses } = useAddresses();
   const itemCount = useCartStore((state) => state.getItemCount());
 
-  // Edit Name Modal State
+  // Edit Profile Modal State
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [fullNameInput, setFullNameInput] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
   const [savingName, setSavingName] = useState(false);
 
   const handleOpenEditName = () => {
     setFullNameInput(profile?.full_name || '');
+    setPhoneInput((profile?.phone_number || '').replace(/\D/g, '').slice(-10));
     setEditModalVisible(true);
   };
 
   const handleSaveName = async () => {
+    if (phoneInput && !isValidIndianPhone(phoneInput)) {
+      Alert.alert('Invalid Mobile Number', 'Please enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.');
+      return;
+    }
     setSavingName(true);
-    const res = await updateProfile(fullNameInput);
+    const res = await updateProfile({
+      fullName: fullNameInput,
+      phoneNumber: phoneInput || undefined,
+    });
     setSavingName(false);
     if (res.success) {
       setEditModalVisible(false);
     } else {
-      Alert.alert('Error', res.message || 'Could not update name.');
+      Alert.alert('Error', res.message || 'Could not update profile.');
     }
   };
 
@@ -103,8 +112,18 @@ export default function ProfileScreen() {
                     <Edit2 color={colors.primary} size={16} />
                   </TouchableOpacity>
                 </View>
+                {(profile?.email || user?.email) ? (
+                  <Text style={styles.profilePhone} numberOfLines={1}>
+                    {profile?.email || user?.email} (Verified)
+                  </Text>
+                ) : null}
                 <Text style={styles.profilePhone}>
-                  {profile?.phone_number || user?.phone || 'No phone number'}
+                  {profile?.phone_number || user?.phone || 'No mobile number added'}
+                  {profile?.phone_number
+                    ? profile.phone_verified
+                      ? ' • SMS Verified'
+                      : ' • Unverified'
+                    : ''}
                 </Text>
                 <View style={styles.roleBadge}>
                   <ShieldCheck color={colors.primaryDark} size={12} />
@@ -172,7 +191,7 @@ export default function ProfileScreen() {
 
             <Text style={styles.guestTitle}>Welcome to FreshKart</Text>
             <Text style={styles.guestSubtitle}>
-              Sign in with your mobile number to manage delivery addresses, track live orders, and check out securely with Cash on Delivery.
+              Sign in with your email address to manage delivery addresses, track live orders, and check out securely with Cash on Delivery.
             </Text>
 
             {/* Guest Cart Banner if items exist */}
@@ -191,7 +210,7 @@ export default function ProfileScreen() {
               activeOpacity={0.8}
             >
               <LogIn color={colors.textInverse} size={18} />
-              <Text style={styles.loginBtnText}>Sign In / Register with Mobile</Text>
+              <Text style={styles.loginBtnText}>Sign In / Register with Email</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -203,12 +222,14 @@ export default function ProfileScreen() {
         </View>
       </ScrollView>
 
-      {/* Edit Full Name Modal */}
+      {/* Edit Profile Modal */}
       <Modal visible={editModalVisible} transparent animationType="fade" onRequestClose={() => setEditModalVisible(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.editModalContent}>
-            <Text style={styles.editModalTitle}>Update Your Name</Text>
-            <Text style={styles.editModalSub}>Enter your real name as recipient for delivery orders.</Text>
+            <Text style={styles.editModalTitle}>Update Profile Details</Text>
+            <Text style={styles.editModalSub}>
+              Enter your name and mobile number for delivery communication. Changing your mobile number keeps it marked unverified.
+            </Text>
 
             <TextInput
               style={styles.modalInput}
@@ -217,6 +238,16 @@ export default function ProfileScreen() {
               placeholder="Full Name"
               placeholderTextColor={colors.textMuted}
               autoFocus
+            />
+
+            <TextInput
+              style={styles.modalInput}
+              value={phoneInput}
+              onChangeText={(text) => setPhoneInput(text.replace(/\D/g, ''))}
+              placeholder="10-digit Mobile Number"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="phone-pad"
+              maxLength={10}
             />
 
             <View style={styles.modalBtnRow}>
@@ -236,7 +267,7 @@ export default function ProfileScreen() {
                 {savingName ? (
                   <ActivityIndicator color={colors.textInverse} size="small" />
                 ) : (
-                  <Text style={styles.modalSaveText}>Save Name</Text>
+                  <Text style={styles.modalSaveText}>Save</Text>
                 )}
               </TouchableOpacity>
             </View>

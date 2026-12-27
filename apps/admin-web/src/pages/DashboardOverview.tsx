@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { Database } from '@freshkart/shared';
 import { ORDER_STATUS_LABELS } from '@freshkart/shared';
+import { resolveStorageImageUrl } from '../services/storageService';
 
 type Order = Database['public']['Tables']['orders']['Row'];
 type Product = Database['public']['Tables']['products']['Row'];
@@ -37,9 +38,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     );
   }
 
-  // Calculate real metrics from live database
-  const todayStr = new Date().toISOString().split('T')[0];
-  const todayOrders = orders.filter((o) => o.placed_at.startsWith(todayStr));
+  // Calculate real metrics from live database (Asia/Kolkata IST date boundary)
+  const getIstDateKey = (isoDate: string) => {
+    try {
+      return new Date(isoDate).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    } catch {
+      return isoDate.slice(0, 10);
+    }
+  };
+  const todayStr = getIstDateKey(new Date().toISOString());
+  const todayOrders = orders.filter((o) => getIstDateKey(o.placed_at) === todayStr);
 
   const todayGrossSales = todayOrders
     .filter((o) => o.status !== 'CANCELLED')
@@ -57,8 +65,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     (p) => p.is_active && p.stock_quantity > 0 && p.stock_quantity <= p.low_stock_threshold
   );
 
-  const cashHeldByRiders = orders
-    .filter((o) => o.status === 'DELIVERED' && o.cod_status === 'HELD_BY_PARTNER')
+  const pendingCodAmount = orders
+    .filter((o) => o.status === 'DELIVERED' && o.cod_status !== 'SETTLED_WITH_ADMIN')
     .reduce((sum, o) => sum + Number(o.total_amount), 0);
 
   const recentOrders = [...orders]
@@ -101,18 +109,18 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           <p className="mt-1 text-xs text-amber-700 font-medium">In processing & delivery</p>
         </div>
 
-        {/* Metric 3: Cash in Transit */}
+        {/* Metric 3: Pending COD Cash */}
         <div className="rounded-2xl border border-blue-100 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">Cash in Transit</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">Pending COD</span>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
               <Coins className="h-5 w-5" />
             </div>
           </div>
           <p className="mt-2 text-2xl font-extrabold text-[#17251C]">
-            ₹{cashHeldByRiders.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            ₹{pendingCodAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </p>
-          <p className="mt-1 text-xs text-blue-700 font-medium">Held by delivery riders</p>
+          <p className="mt-1 text-xs text-blue-700 font-medium">Awaiting cash confirmation</p>
         </div>
 
         {/* Metric 4: Low Stock Warnings */}
@@ -241,7 +249,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   >
                     <div className="flex items-center space-x-3">
                       <img
-                        src={p.image_url || 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100'}
+                        src={resolveStorageImageUrl(p.image_url) || 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100'}
                         alt={p.name}
                         className="h-10 w-10 rounded-lg object-cover"
                       />

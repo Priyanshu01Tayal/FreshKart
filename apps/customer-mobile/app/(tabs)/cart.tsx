@@ -25,6 +25,7 @@ import { colors } from '../../src/theme/colors';
 import { useCartStore, CartItem } from '../../src/store/useCartStore';
 import { useStoreSettings } from '../../src/hooks/useStoreSettings';
 import { useAuthStore } from '../../src/store/useAuthStore';
+import { resolveImageUrl } from '../../src/utils/resolveImageUrl';
 
 export default function CartScreen() {
   const router = useRouter();
@@ -36,11 +37,13 @@ export default function CartScreen() {
   const removeItem = useCartStore((state) => state.removeItem);
   const clearCart = useCartStore((state) => state.clearCart);
   const subtotal = useCartStore((state) => state.getSubtotal());
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
 
   // Store configurable rules with safe fallback defaults
-  const minOrderValue = settings?.min_order_value ?? 99;
-  const standardDeliveryFee = settings?.standard_delivery_fee ?? 25;
-  const freeDeliveryThreshold = settings?.free_delivery_threshold ?? 299;
+  const minOrderValue = settings?.min_order_value ?? 501;
+  const standardDeliveryFee = settings?.standard_delivery_fee ?? 0;
+  const freeDeliveryThreshold = settings?.free_delivery_threshold ?? 501;
+  const freeDeliveryKm = settings?.free_delivery_km ?? 5;
   const isStoreOpen = settings?.is_store_open ?? true;
   const isDeliveryAvailable = settings?.is_delivery_available ?? true;
 
@@ -180,27 +183,13 @@ export default function CartScreen() {
         )}
 
         {/* Free Delivery Threshold Banner */}
-        <View
-          style={[
-            styles.deliveryThresholdBanner,
-            qualifiesForFreeDelivery && styles.deliveryThresholdUnlocked,
-          ]}
-        >
-          {qualifiesForFreeDelivery ? (
-            <View style={styles.bannerRow}>
-              <Sparkles color={colors.primaryDark} size={16} />
-              <Text style={styles.unlockedText}>
-                Awesome! You unlocked FREE Delivery! 🎉
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.bannerRow}>
-              <Truck color={colors.primary} size={16} />
-              <Text style={styles.thresholdText}>
-                Add <Text style={styles.boldText}>₹{freeDeliveryRemaining.toFixed(0)}</Text> more for <Text style={styles.boldText}>FREE delivery</Text>
-              </Text>
-            </View>
-          )}
+        <View style={styles.deliveryThresholdBanner}>
+          <View style={styles.bannerRow}>
+            <Truck color={colors.primary} size={16} />
+            <Text style={styles.thresholdText}>
+              <Text style={styles.boldText}>Free delivery</Text> up to {freeDeliveryKm} km from our store (Min. order: ₹{minOrderValue})
+            </Text>
+          </View>
         </View>
 
         {/* Minimum Order Value Alert if below */}
@@ -218,6 +207,8 @@ export default function CartScreen() {
           {items.map((item, index) => {
             const lineTotal = item.effective_price * item.quantity;
             const isLast = index === items.length - 1;
+            const resolvedImageUrl = resolveImageUrl(item.image_url);
+            const showImage = Boolean(resolvedImageUrl) && !failedImageIds[item.product_id];
 
             return (
               <View
@@ -226,11 +217,14 @@ export default function CartScreen() {
               >
                 {/* Item Thumbnail */}
                 <View style={styles.itemImageContainer}>
-                  {item.image_url ? (
+                  {showImage && resolvedImageUrl ? (
                     <Image
-                      source={{ uri: item.image_url }}
+                      source={{ uri: resolvedImageUrl }}
                       style={styles.itemImage}
                       resizeMode="contain"
+                      onError={() =>
+                        setFailedImageIds((prev) => ({ ...prev, [item.product_id]: true }))
+                      }
                     />
                   ) : (
                     <Package color={colors.textMuted} size={24} />
@@ -306,19 +300,12 @@ export default function CartScreen() {
           <View style={styles.billRow}>
             <View style={styles.deliveryLabelRow}>
               <Text style={styles.billLabel}>Delivery Fee</Text>
-              {qualifiesForFreeDelivery && (
-                <View style={styles.freeBadge}>
-                  <Text style={styles.freeBadgeText}>FREE</Text>
-                </View>
-              )}
+              <View style={styles.freeBadge}>
+                <Text style={styles.freeBadgeText}>FREE ≤ {freeDeliveryKm} KM</Text>
+              </View>
             </View>
-            <Text
-              style={[
-                styles.billValue,
-                qualifiesForFreeDelivery && styles.strikethroughPrice,
-              ]}
-            >
-              ₹{standardDeliveryFee.toFixed(2)}
+            <Text style={styles.billValue}>
+              By GPS at checkout
             </Text>
           </View>
 

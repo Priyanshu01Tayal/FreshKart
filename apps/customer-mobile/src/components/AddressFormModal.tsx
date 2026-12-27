@@ -13,7 +13,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { X, Check } from 'lucide-react-native';
+import { X, Check, MapPin, Navigation, Info } from 'lucide-react-native';
+import * as Location from 'expo-location';
 import { colors } from '../theme/colors';
 import type { Address, AddressInput } from '../hooks/useAddresses';
 
@@ -40,15 +41,67 @@ export function AddressFormModal({
   const [addressLine1, setAddressLine1] = useState('');
   const [addressLine2, setAddressLine2] = useState('');
   const [landmark, setLandmark] = useState('');
-  const [city, setCity] = useState('');
-  const [state, setState] = useState('');
-  const [pincode, setPincode] = useState('');
+  const [city, setCity] = useState('Thana Bhawan');
+  const [state, setState] = useState('Uttar Pradesh');
+  const [pincode, setPincode] = useState('247777');
+  const [latitude, setLatitude] = useState<string>('');
+  const [longitude, setLongitude] = useState<string>('');
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [isDefault, setIsDefault] = useState(false);
+  const [gpsDetecting, setGpsDetecting] = useState<boolean>(false);
+  const [gpsStatusText, setGpsStatusText] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const handleShareGPS = async () => {
+    setErrorMessage(null);
+    setGpsDetecting(true);
+    setGpsStatusText('Requesting location permission...');
+
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setGpsStatusText(null);
+        setErrorMessage('Location permission was denied. Please enable foreground location access to capture your delivery coordinates.');
+        return;
+      }
+
+      const servicesEnabled = await Location.hasServicesEnabledAsync();
+      if (!servicesEnabled) {
+        setGpsStatusText(null);
+        setErrorMessage('GPS / Location services are turned off on your device. Please enable Location in Settings and tap "Use Current Location".');
+        return;
+      }
+
+      setGpsStatusText('Capturing accurate GPS coordinates...');
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+      });
+
+      if (position && position.coords) {
+        setLatitude(position.coords.latitude.toFixed(7));
+        setLongitude(position.coords.longitude.toFixed(7));
+        const acc = typeof position.coords.accuracy === 'number'
+          ? Math.round(position.coords.accuracy * 10) / 10
+          : null;
+        setGpsAccuracy(acc);
+        setGpsStatusText(acc !== null ? `Location captured (±${acc}m accuracy)` : 'Location captured');
+      } else {
+        setGpsStatusText(null);
+        setErrorMessage('Unable to retrieve your current GPS location. Please try again.');
+      }
+    } catch (err: unknown) {
+      setGpsStatusText(null);
+      const message = err instanceof Error ? err.message : 'GPS service unavailable';
+      setErrorMessage(`GPS error: ${message}. Please try again.`);
+    } finally {
+      setGpsDetecting(false);
+    }
+  };
+
   useEffect(() => {
+    if (!visible) return;
     if (initialAddress) {
       setLabel((initialAddress.label as 'Home' | 'Work' | 'Other') || 'Home');
       setRecipientName(initialAddress.recipient_name || '');
@@ -56,10 +109,23 @@ export function AddressFormModal({
       setAddressLine1(initialAddress.address_line1 || '');
       setAddressLine2(initialAddress.address_line2 || '');
       setLandmark(initialAddress.landmark || '');
-      setCity(initialAddress.city || '');
-      setState(initialAddress.state || '');
-      setPincode(initialAddress.pincode || '');
+      setCity(initialAddress.city || 'Thana Bhawan');
+      setState(initialAddress.state || 'Uttar Pradesh');
+      setPincode(initialAddress.pincode || '247777');
+      setLatitude(initialAddress.latitude !== null && initialAddress.latitude !== undefined ? String(initialAddress.latitude) : '');
+      setLongitude(initialAddress.longitude !== null && initialAddress.longitude !== undefined ? String(initialAddress.longitude) : '');
+      setGpsAccuracy(initialAddress.gps_accuracy ?? null);
+      setGpsStatusText(
+        initialAddress.latitude !== null && initialAddress.longitude !== null
+          ? initialAddress.gps_accuracy
+            ? `Saved GPS (±${initialAddress.gps_accuracy}m accuracy)`
+            : 'Saved GPS coordinates'
+          : null
+      );
       setIsDefault(Boolean(initialAddress.is_default));
+      if (initialAddress.latitude === null || initialAddress.longitude === null) {
+        void handleShareGPS();
+      }
     } else {
       setLabel('Home');
       setRecipientName(defaultName);
@@ -67,10 +133,16 @@ export function AddressFormModal({
       setAddressLine1('');
       setAddressLine2('');
       setLandmark('');
-      setCity('');
-      setState('');
-      setPincode('');
+      setCity('Thana Bhawan');
+      setState('Uttar Pradesh');
+      setPincode('247777');
+      setLatitude('');
+      setLongitude('');
+      setGpsAccuracy(null);
+      setGpsStatusText(null);
       setIsDefault(false);
+      // Automatically capture foreground GPS for new addresses
+      void handleShareGPS();
     }
     setErrorMessage(null);
   }, [initialAddress, visible, defaultName, defaultPhone]);
@@ -110,6 +182,26 @@ export function AddressFormModal({
       return;
     }
 
+    let parsedLat: number | null = null;
+    let parsedLon: number | null = null;
+    if (!latitude.trim() || !longitude.trim()) {
+      setErrorMessage('GPS location is required for delivery. Please tap "Use Current Location" to capture your coordinates.');
+      return;
+    }
+    const pLat = parseFloat(latitude.trim());
+    if (isNaN(pLat) || pLat < -90 || pLat > 90) {
+      setErrorMessage('Latitude must be a valid coordinate between -90 and 90.');
+      return;
+    }
+    parsedLat = pLat;
+
+    const pLon = parseFloat(longitude.trim());
+    if (isNaN(pLon) || pLon < -180 || pLon > 180) {
+      setErrorMessage('Longitude must be a valid coordinate between -180 and 180.');
+      return;
+    }
+    parsedLon = pLon;
+
     setSaving(true);
     const result = await onSave({
       label,
@@ -121,6 +213,9 @@ export function AddressFormModal({
       city: cleanCity,
       state: cleanState,
       pincode: cleanPincode,
+      latitude: parsedLat,
+      longitude: parsedLon,
+      gps_accuracy: gpsAccuracy,
       is_default: isDefault,
     });
     setSaving(false);
@@ -195,10 +290,10 @@ export function AddressFormModal({
             />
 
             {/* House / Flat */}
-            <Text style={styles.inputLabel}>House / Flat / Floor / Building *</Text>
+            <Text style={styles.inputLabel}>House / Flat / Building No. *</Text>
             <TextInput
               style={styles.input}
-              placeholder="e.g. Flat 302, Green Glen Apartments"
+              placeholder="e.g. House No. 12, Mohalla Chowk Bazar"
               placeholderTextColor={colors.textMuted}
               value={addressLine1}
               onChangeText={setAddressLine1}
@@ -208,7 +303,7 @@ export function AddressFormModal({
             <Text style={styles.inputLabel}>Street / Area / Locality</Text>
             <TextInput
               style={styles.input}
-              placeholder="e.g. 80 Feet Road, 4th Block"
+              placeholder="e.g. Main Bazar Road, Thana Bhawan"
               placeholderTextColor={colors.textMuted}
               value={addressLine2}
               onChangeText={setAddressLine2}
@@ -218,7 +313,7 @@ export function AddressFormModal({
             <Text style={styles.inputLabel}>Landmark (Optional)</Text>
             <TextInput
               style={styles.input}
-              placeholder="e.g. Near Sony Signal or Park"
+              placeholder="e.g. Near Satyam Jewellers"
               placeholderTextColor={colors.textMuted}
               value={landmark}
               onChangeText={setLandmark}
@@ -258,6 +353,72 @@ export function AddressFormModal({
               placeholder="State"
               placeholderTextColor={colors.textMuted}
             />
+
+            {/* GPS Location Section */}
+            <View style={styles.gpsSection}>
+              <View style={styles.gpsHeaderRow}>
+                <View style={styles.gpsTitleGroup}>
+                  <MapPin color={colors.primary} size={16} />
+                  <Text style={styles.gpsTitle}>Delivery GPS Location *</Text>
+                </View>
+                <TouchableOpacity
+                  style={[styles.shareGpsBtn, gpsDetecting && styles.shareGpsBtnDisabled]}
+                  onPress={handleShareGPS}
+                  disabled={gpsDetecting}
+                  activeOpacity={0.8}
+                >
+                  {gpsDetecting ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <>
+                      <Navigation color={colors.primary} size={13} />
+                      <Text style={styles.shareGpsBtnText}>Use Current Location</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.gpsHelperText}>
+                We automatically capture your foreground GPS location to calculate exact delivery distance & charges from FreshKart.
+              </Text>
+
+              {gpsStatusText && (
+                <Text style={[styles.gpsHelperText, { color: colors.primaryDark, fontWeight: '700', marginBottom: 6 }]}>
+                  {gpsStatusText}
+                </Text>
+              )}
+
+              <View style={styles.row}>
+                <View style={styles.col}>
+                  <Text style={styles.inputLabelSub}>Latitude</Text>
+                  <TextInput
+                    style={[styles.input, styles.monoInput]}
+                    value={latitude}
+                    onChangeText={(v) => {
+                      setLatitude(v);
+                      setGpsAccuracy(null);
+                    }}
+                    placeholder="Captured via GPS"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="numeric"
+                  />
+                </View>
+                <View style={styles.col}>
+                  <Text style={styles.inputLabelSub}>Longitude</Text>
+                  <TextInput
+                    style={[styles.input, styles.monoInput]}
+                    value={longitude}
+                    onChangeText={(v) => {
+                      setLongitude(v);
+                      setGpsAccuracy(null);
+                    }}
+                    placeholder="Captured via GPS"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="numeric"
+                  />
+                </View>
+              </View>
+            </View>
 
             {/* Default Address Switch */}
             <View style={styles.defaultSwitchRow}>
@@ -399,6 +560,66 @@ const styles = StyleSheet.create({
   },
   col: {
     flex: 1,
+  },
+  gpsSection: {
+    marginTop: 16,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: '#F7FAF7',
+  },
+  gpsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  gpsTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  gpsTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  shareGpsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: colors.surface,
+  },
+  shareGpsBtnDisabled: {
+    opacity: 0.6,
+  },
+  shareGpsBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  gpsHelperText: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    marginBottom: 8,
+    lineHeight: 15,
+  },
+  inputLabelSub: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    marginBottom: 4,
+    marginTop: 4,
+  },
+  monoInput: {
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    fontSize: 12,
   },
   defaultSwitchRow: {
     flexDirection: 'row',

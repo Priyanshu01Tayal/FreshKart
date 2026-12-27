@@ -11,29 +11,29 @@ import {
   ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Phone, Shield, ArrowRight, CheckCircle2, RotateCw, AlertCircle } from 'lucide-react-native';
+import { Mail, Shield, ArrowRight, RotateCw, AlertCircle } from 'lucide-react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { colors } from '../../src/theme/colors';
-import { useAuthStore, isValidIndianPhone } from '../../src/store/useAuthStore';
+import { useAuthStore, isValidEmail, normalizeEmail } from '../../src/store/useAuthStore';
 
 export default function LoginModal() {
   const router = useRouter();
   const params = useLocalSearchParams<{ returnTo?: string }>();
   const returnTo = params.returnTo || '/(tabs)/profile';
 
-  const sendOtp = useAuthStore((state) => state.sendOtp);
-  const verifyOtp = useAuthStore((state) => state.verifyOtp);
+  const sendEmailOtp = useAuthStore((state) => state.sendEmailOtp);
+  const verifyEmailOtp = useAuthStore((state) => state.verifyEmailOtp);
   const isLoading = useAuthStore((state) => state.isLoading);
   const authError = useAuthStore((state) => state.error);
   const clearError = useAuthStore((state) => state.clearError);
 
-  const [phoneNumber, setPhoneNumber] = useState('');
+  const [email, setEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
-  const [step, setStep] = useState<'phone' | 'otp'>('phone');
+  const [step, setStep] = useState<'email' | 'otp'>('email');
   const [localError, setLocalError] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
+  const [sentNotice, setSentNotice] = useState<string | null>(null);
 
-  // 60-second cooldown timer for resending OTP
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     if (cooldown > 0) {
@@ -46,21 +46,24 @@ export default function LoginModal() {
 
   const handleSendOtp = async () => {
     setLocalError(null);
+    setSentNotice(null);
     clearError();
 
-    const clean = phoneNumber.trim().replace(/\D/g, '');
-    if (!isValidIndianPhone(clean)) {
-      setLocalError('Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.');
+    const normalized = normalizeEmail(email);
+    if (!isValidEmail(normalized)) {
+      setLocalError('Please enter a valid email address (e.g. name@example.com).');
       return;
     }
 
-    const res = await sendOtp(clean);
+    const res = await sendEmailOtp(normalized);
     if (res.success) {
+      setEmail(normalized);
       setStep('otp');
       setCooldown(60);
       setOtpCode('');
+      setSentNotice(`A 6-digit verification code has been sent to ${normalized}.`);
     } else {
-      setLocalError(res.message || 'Failed to send OTP.');
+      setLocalError(res.message || 'Failed to send verification code.');
     }
   };
 
@@ -68,17 +71,19 @@ export default function LoginModal() {
     setLocalError(null);
     clearError();
 
-    const cleanToken = otpCode.trim();
+    const cleanToken = otpCode.trim().replace(/\D/g, '');
     if (cleanToken.length !== 6) {
       setLocalError('Please enter the full 6-digit OTP code.');
       return;
     }
 
-    const res = await verifyOtp(phoneNumber, cleanToken);
+    const res = await verifyEmailOtp(email, cleanToken);
     if (res.success) {
-      // Return to original intended destination
-      if (returnTo.startsWith('/(tabs)')) {
-        router.replace(returnTo as any);
+      if (res.needsProfileCompletion) {
+        router.replace({
+          pathname: '/complete-profile',
+          params: { returnTo },
+        });
       } else {
         router.replace(returnTo as any);
       }
@@ -88,7 +93,7 @@ export default function LoginModal() {
   };
 
   const handleResendOtp = async () => {
-    if (cooldown > 0) return;
+    if (cooldown > 0 || isLoading) return;
     await handleSendOtp();
   };
 
@@ -102,21 +107,26 @@ export default function LoginModal() {
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.iconCircle}>
-            <Phone color={colors.primary} size={32} />
+            <Mail color={colors.primary} size={32} />
           </View>
 
           <View style={styles.header}>
             <Text style={styles.title}>
-              {step === 'phone' ? 'Verify Mobile Number' : 'Enter 6-Digit OTP'}
+              {step === 'email' ? 'Verify Email Address' : 'Enter 6-Digit OTP'}
             </Text>
             <Text style={styles.subtitle}>
-              {step === 'phone'
-                ? 'We will send a one-time verification code via SMS to verify your account.'
-                : `Enter the 6-digit code sent to +91 ${phoneNumber}.`}
+              {step === 'email'
+                ? 'We will send a 6-digit verification code to your email address to sign in or create your account.'
+                : `Enter the 6-digit verification code sent to ${normalizeEmail(email)}.`}
             </Text>
           </View>
 
-          {/* Error Banner */}
+          {sentNotice && !errorMessage && step === 'otp' && (
+            <View style={styles.successBox}>
+              <Text style={styles.successText}>{sentNotice}</Text>
+            </View>
+          )}
+
           {errorMessage && (
             <View style={styles.errorBox}>
               <AlertCircle color={colors.danger} size={16} />
@@ -124,20 +134,19 @@ export default function LoginModal() {
             </View>
           )}
 
-          {step === 'phone' ? (
+          {step === 'email' ? (
             <View style={styles.inputContainer}>
-              <View style={styles.prefixBox}>
-                <Text style={styles.prefixText}>+91</Text>
-              </View>
               <TextInput
                 style={styles.input}
-                placeholder="Enter 10-digit mobile number"
+                placeholder="you@example.com"
                 placeholderTextColor={colors.textMuted}
-                keyboardType="phone-pad"
-                maxLength={10}
-                value={phoneNumber}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                value={email}
                 onChangeText={(text) => {
-                  setPhoneNumber(text.replace(/\D/g, ''));
+                  setEmail(text);
                   if (errorMessage) {
                     setLocalError(null);
                     clearError();
@@ -167,7 +176,6 @@ export default function LoginModal() {
                 />
               </View>
 
-              {/* Resend Cooldown Row */}
               <View style={styles.resendRow}>
                 <TouchableOpacity
                   onPress={handleResendOtp}
@@ -184,19 +192,20 @@ export default function LoginModal() {
                       cooldown > 0 && styles.resendTextDisabled,
                     ]}
                   >
-                    {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend OTP'}
+                    {cooldown > 0 ? `Resend OTP in ${cooldown}s` : 'Resend OTP'}
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   onPress={() => {
-                    setStep('phone');
+                    setStep('email');
                     setOtpCode('');
+                    setSentNotice(null);
                     setLocalError(null);
                     clearError();
                   }}
                 >
-                  <Text style={styles.changePhoneText}>Change Number</Text>
+                  <Text style={styles.changeEmailText}>Change Email</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -206,15 +215,15 @@ export default function LoginModal() {
             style={[
               styles.submitBtn,
               (isLoading ||
-                (step === 'phone' && phoneNumber.length < 10) ||
-                (step === 'otp' && otpCode.length < 6)) &&
+                (step === 'email' && !isValidEmail(email)) ||
+                (step === 'otp' && otpCode.replace(/\D/g, '').length < 6)) &&
                 styles.disabledBtn,
             ]}
-            onPress={step === 'phone' ? handleSendOtp : handleVerifyOtp}
+            onPress={step === 'email' ? handleSendOtp : handleVerifyOtp}
             disabled={
               isLoading ||
-              (step === 'phone' && phoneNumber.length < 10) ||
-              (step === 'otp' && otpCode.length < 6)
+              (step === 'email' && !isValidEmail(email)) ||
+              (step === 'otp' && otpCode.replace(/\D/g, '').length < 6)
             }
             activeOpacity={0.8}
           >
@@ -223,7 +232,7 @@ export default function LoginModal() {
             ) : (
               <>
                 <Text style={styles.submitBtnText}>
-                  {step === 'phone' ? 'Get Verification Code' : 'Verify & Continue'}
+                  {step === 'email' ? 'Send OTP' : 'Verify & Continue'}
                 </Text>
                 <ArrowRight color={colors.textInverse} size={16} />
               </>
@@ -233,7 +242,7 @@ export default function LoginModal() {
           <View style={styles.securityNote}>
             <Shield color={colors.primary} size={14} />
             <Text style={styles.securityText}>
-              Official Supabase Auth OTP. Public registration is locked to role 'customer'.
+              Secured by Supabase Email OTP. Public registration always creates a customer account.
             </Text>
           </View>
         </ScrollView>
@@ -280,7 +289,20 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'center',
     lineHeight: 18,
-    maxWidth: 280,
+    maxWidth: 300,
+  },
+  successBox: {
+    backgroundColor: colors.primaryLight,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#C4E3CC',
+  },
+  successText: {
+    fontSize: 12,
+    color: colors.primaryDark,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   errorBox: {
     flexDirection: 'row',
@@ -303,19 +325,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginTop: 8,
-  },
-  prefixBox: {
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  prefixText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: colors.text,
   },
   input: {
     flex: 1,
@@ -357,7 +366,7 @@ const styles = StyleSheet.create({
   resendTextDisabled: {
     color: colors.textMuted,
   },
-  changePhoneText: {
+  changeEmailText: {
     fontSize: 13,
     fontWeight: '600',
     color: colors.textSecondary,
@@ -394,5 +403,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: colors.textMuted,
     textAlign: 'center',
+    flex: 1,
   },
 });

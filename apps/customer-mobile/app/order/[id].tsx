@@ -28,13 +28,14 @@ import {
 import { colors } from '../../src/theme/colors';
 import { useOrderTracking } from '../../src/hooks/useOrderTracking';
 import type { OrderStatus } from '@freshkart/shared';
+import { ORDER_STATUS_LABELS } from '@freshkart/shared';
 
 const STATUS_STEPS: { status: OrderStatus; label: string; desc: string }[] = [
-  { status: 'PLACED', label: 'Order Placed', desc: 'Received by store hub' },
-  { status: 'CONFIRMED', label: 'Order Confirmed', desc: 'Store accepted your order' },
-  { status: 'PACKED', label: 'Packed & Assigned', desc: 'Items packed in eco-bag' },
-  { status: 'OUT_FOR_DELIVERY', label: 'Out for Delivery', desc: 'Rider is on the way to you' },
-  { status: 'DELIVERED', label: 'Delivered', desc: 'Cash collected at your door' },
+  { status: 'PLACED', label: 'Pending', desc: 'Order received by FreshKart' },
+  { status: 'CONFIRMED', label: 'Confirmed', desc: 'Store accepted your order' },
+  { status: 'PACKED', label: 'Packing', desc: 'Items are being packed fresh' },
+  { status: 'OUT_FOR_DELIVERY', label: 'Out for Delivery', desc: 'On the way to your doorstep' },
+  { status: 'DELIVERED', label: 'Delivered', desc: 'Order delivered to you' },
 ];
 
 function getStepIndex(status: OrderStatus): number {
@@ -122,9 +123,12 @@ export default function OrderTrackingScreen() {
     );
   };
 
+  const deliveryPersonName = order.dispatch_person_name || deliveryPartner?.full_name || null;
+  const deliveryPersonPhone = order.dispatch_person_phone || deliveryPartner?.phone_number || null;
+
   const handleCallPartner = () => {
-    if (deliveryPartner?.phone_number) {
-      Linking.openURL(`tel:${deliveryPartner.phone_number}`).catch(() => {
+    if (deliveryPersonPhone) {
+      Linking.openURL(`tel:${deliveryPersonPhone}`).catch(() => {
         Alert.alert('Error', 'Unable to initiate phone call.');
       });
     }
@@ -175,7 +179,7 @@ export default function OrderTrackingScreen() {
                   order.status === 'DELIVERED' && styles.statusBadgeTextDelivered,
                 ]}
               >
-                {order.status.replace(/_/g, ' ')}
+                {ORDER_STATUS_LABELS[order.status] || order.status.replace(/_/g, ' ')}
               </Text>
             </View>
           </View>
@@ -235,22 +239,24 @@ export default function OrderTrackingScreen() {
           </View>
         )}
 
-        {/* Delivery Partner Info (When Assigned) */}
-        {deliveryPartner && !isCancelled && (
+        {/* Manual / Assigned Delivery Person Info */}
+        {deliveryPersonName && !isCancelled && (
           <View style={styles.card}>
             <View style={styles.cardHeader}>
               <Bike color={colors.primary} size={18} />
-              <Text style={styles.cardTitle}>Delivery Partner Assigned</Text>
+              <Text style={styles.cardTitle}>Delivery Contact</Text>
             </View>
             <View style={styles.partnerRow}>
               <View style={styles.partnerAvatar}>
                 <User color={colors.primary} size={22} />
               </View>
               <View style={styles.partnerDetails}>
-                <Text style={styles.partnerName}>{deliveryPartner.full_name}</Text>
-                <Text style={styles.partnerSubtitle}>FreshKart Delivery Fleet</Text>
+                <Text style={styles.partnerName}>{deliveryPersonName}</Text>
+                <Text style={styles.partnerSubtitle}>
+                  {deliveryPersonPhone || 'FreshKart Dispatch'}
+                </Text>
               </View>
-              {deliveryPartner.phone_number && (
+              {deliveryPersonPhone && (
                 <TouchableOpacity
                   style={styles.callBtn}
                   onPress={handleCallPartner}
@@ -275,12 +281,12 @@ export default function OrderTrackingScreen() {
             <Text
               style={[
                 styles.codStatusText,
-                order.cod_status === 'HELD_BY_PARTNER' && styles.codPaidText,
+                order.cod_status === 'SETTLED_WITH_ADMIN' && styles.codPaidText,
               ]}
             >
-              {order.cod_status === 'PENDING_COLLECTION'
-                ? 'Pending Collection at Door'
-                : 'Collected by Partner'}
+              {order.cod_status === 'SETTLED_WITH_ADMIN'
+                ? 'Cash Received'
+                : 'Payment Pending'}
             </Text>
           </View>
           <View style={styles.codRow}>

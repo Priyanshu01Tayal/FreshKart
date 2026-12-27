@@ -94,7 +94,29 @@ export function useOrders() {
 
   useEffect(() => {
     fetchOrders();
-  }, [fetchOrders]);
+
+    if (!isAuthenticated || !user || !isSupabaseConfigured) return;
+
+    const channel = supabase
+      .channel(`customer_orders_${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'orders',
+          filter: `customer_id=eq.${user.id}`,
+        },
+        () => {
+          void fetchOrders();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchOrders, isAuthenticated, user]);
 
   return {
     orders,

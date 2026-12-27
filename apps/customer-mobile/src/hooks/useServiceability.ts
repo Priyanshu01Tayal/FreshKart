@@ -8,6 +8,7 @@ export interface ServiceabilityResult {
   isServiceable: boolean;
   reason: string | null;
   distanceKm: number | null;
+  isVerified: boolean;
 }
 
 /**
@@ -41,14 +42,16 @@ export function useServiceability(
         isServiceable: false,
         reason: 'Please select a delivery address.',
         distanceKm: null,
+        isVerified: false,
       };
     }
 
     if (!settings) {
       return {
-        isServiceable: true,
-        reason: null,
+        isServiceable: false,
+        reason: 'Store settings are not loaded.',
         distanceKm: null,
+        isVerified: false,
       };
     }
 
@@ -59,6 +62,7 @@ export function useServiceability(
         isServiceable: false,
         reason: 'Store delivery zones are not yet configured by the administrator. Orders cannot be accepted at this time.',
         distanceKm: null,
+        isVerified: false,
       };
     }
 
@@ -68,44 +72,65 @@ export function useServiceability(
         isServiceable: false,
         reason: `Delivery is currently not available in PIN code ${cleanPincode || 'unknown'}. We currently deliver to: ${allowedPincodes.join(', ')}.`,
         distanceKm: null,
+        isVerified: false,
       };
     }
 
-    // 2. Haversine Distance Check & GPS Security (if coordinates exist)
-    let distanceKm: number | null = null;
-    if (address.latitude !== null && address.longitude !== null) {
-      const lat = Number(address.latitude);
-      const lon = Number(address.longitude);
+    // 2. Check Store Physical Coordinates
+    if (settings.latitude === null || settings.longitude === null) {
+      return {
+        isServiceable: false,
+        reason: 'Store physical dispatch location is not yet verified.',
+        distanceKm: null,
+        isVerified: false,
+      };
+    }
 
-      if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-        return {
-          isServiceable: false,
-          reason: 'Invalid GPS coordinates detected on address.',
-          distanceKm: null,
-        };
-      }
+    // 3. Require valid customer GPS coordinates (mandatory admin pre-approval removed for initial launch)
+    const isVerified = address.verification_status === 'APPROVED' || Boolean(address.is_verified_geocoded);
 
-      distanceKm = calculateHaversineKm(
-        Number(settings.latitude),
-        Number(settings.longitude),
-        lat,
-        lon
-      );
+    if (address.latitude === null || address.latitude === undefined || address.longitude === null || address.longitude === undefined) {
+      return {
+        isServiceable: false,
+        reason: 'GPS location is required before placing an order. Tap "Use Current Location" to capture your delivery coordinates.',
+        distanceKm: null,
+        isVerified,
+      };
+    }
 
-      if (distanceKm > Number(settings.delivery_radius_km)) {
-        return {
-          isServiceable: false,
-          reason: `Address is outside our ${settings.delivery_radius_km} km delivery zone (${distanceKm} km away).`,
-          distanceKm,
-        };
-      }
+    const lat = Number(address.latitude);
+    const lon = Number(address.longitude);
+
+    if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      return {
+        isServiceable: false,
+        reason: 'Invalid GPS coordinates detected on address. Please refresh your location.',
+        distanceKm: null,
+        isVerified,
+      };
+    }
+
+    const distanceKm = calculateHaversineKm(
+      Number(settings.latitude),
+      Number(settings.longitude),
+      lat,
+      lon
+    );
+
+    if (distanceKm > Number(settings.delivery_radius_km)) {
+      return {
+        isServiceable: false,
+        reason: `Address is outside our ${settings.delivery_radius_km} km delivery zone (${distanceKm} km away).`,
+        distanceKm,
+        isVerified,
+      };
     }
 
     return {
       isServiceable: true,
       reason: null,
       distanceKm,
+      isVerified,
     };
   }, [address, settings]);
 }
-

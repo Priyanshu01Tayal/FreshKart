@@ -38,6 +38,15 @@ export const CashReconciliation: React.FC<CashReconciliationProps> = ({
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // Synchronize selected partner when list loads or changes
+  React.useEffect(() => {
+    if (!selectedPartnerId && deliveryPartners.length > 0) {
+      setSelectedPartnerId(deliveryPartners[0].id);
+    } else if (selectedPartnerId && !deliveryPartners.some((p) => p.id === selectedPartnerId)) {
+      setSelectedPartnerId(deliveryPartners[0]?.id || '');
+    }
+  }, [deliveryPartners, selectedPartnerId]);
+
   // Orders delivered by this partner that are currently HELD_BY_PARTNER
   const pendingOrders = orders.filter(
     (o) =>
@@ -133,13 +142,18 @@ export const CashReconciliation: React.FC<CashReconciliationProps> = ({
                   setDiscrepancyNotes('');
                   setActionError(null);
                 }}
-                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
+                disabled={deliveryPartners.length === 0}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-50 disabled:text-gray-400"
               >
-                {deliveryPartners.map((dp) => (
-                  <option key={dp.id} value={dp.id}>
-                    {dp.full_name} ({dp.phone_number || 'Rider'})
-                  </option>
-                ))}
+                {deliveryPartners.length === 0 ? (
+                  <option value="">No delivery partners registered</option>
+                ) : (
+                  deliveryPartners.map((dp) => (
+                    <option key={dp.id} value={dp.id}>
+                      {dp.full_name} ({dp.phone_number || 'Rider'})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 

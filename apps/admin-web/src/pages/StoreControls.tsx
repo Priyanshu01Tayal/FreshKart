@@ -8,7 +8,12 @@ import {
   MapPin,
   CheckCircle,
   AlertCircle,
-  Save
+  Save,
+  Calendar,
+  Sparkles,
+  ShieldCheck,
+  User,
+  KeyRound
 } from 'lucide-react';
 import type { Database } from '@freshkart/shared';
 
@@ -26,18 +31,23 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
   isLoading,
 }) => {
   const [formData, setFormData] = useState({
-    store_name: '',
-    store_address: '',
-    latitude: '12.9345330',
-    longitude: '77.6265790',
-    delivery_radius_km: '5.00',
+    store_name: 'FreshKart',
+    owner_name: 'Anil Kumar',
+    store_address: 'In front of Satyam Jewellers, Chowk Bazar, Thana Bhawan, Shamli, Uttar Pradesh – 247777.',
+    latitude: '29.5854896',
+    longitude: '77.4168883',
+    delivery_radius_km: '10.00',
     is_store_open: true,
     is_delivery_available: true,
-    min_order_value: '99.00',
-    standard_delivery_fee: '25.00',
-    free_delivery_threshold: '299.00',
-    contact_phone: '+919876543210',
-    serviceable_pincodes: '',
+    min_order_value: '501.00',
+    standard_delivery_fee: '0.00',
+    free_delivery_threshold: '501.00',
+    free_delivery_km: '5.00',
+    per_km_fee_beyond_free_km: '15.00',
+    contact_phone: '9027500401',
+    serviceable_pincodes: '247777',
+    closed_days_of_week: [6] as number[],
+    is_festival_season: false,
   });
 
   const [isSaving, setIsSaving] = useState(false);
@@ -47,24 +57,32 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
   useEffect(() => {
     if (settings) {
       setFormData({
-        store_name: settings.store_name,
-        store_address: settings.store_address,
-        latitude: String(settings.latitude),
-        longitude: String(settings.longitude),
-        delivery_radius_km: String(settings.delivery_radius_km),
-        is_store_open: settings.is_store_open,
-        is_delivery_available: settings.is_delivery_available,
-        min_order_value: String(settings.min_order_value),
-        standard_delivery_fee: String(settings.standard_delivery_fee),
-        free_delivery_threshold: String(settings.free_delivery_threshold),
-        contact_phone: settings.contact_phone,
-        serviceable_pincodes: settings.serviceable_pincodes ? settings.serviceable_pincodes.join(', ') : '',
+        store_name: settings.store_name || 'FreshKart',
+        owner_name: 'Anil Kumar',
+        store_address: settings.store_address || 'In front of Satyam Jewellers, Chowk Bazar, Thana Bhawan, Shamli, Uttar Pradesh – 247777.',
+        latitude: settings.latitude !== null && settings.latitude !== undefined ? String(settings.latitude) : '29.5854896',
+        longitude: settings.longitude !== null && settings.longitude !== undefined ? String(settings.longitude) : '77.4168883',
+        delivery_radius_km: String(settings.delivery_radius_km ?? '10.00'),
+        is_store_open: settings.is_store_open ?? true,
+        is_delivery_available: settings.is_delivery_available ?? true,
+        min_order_value: String(settings.min_order_value ?? '501.00'),
+        standard_delivery_fee: String(settings.standard_delivery_fee ?? '0.00'),
+        free_delivery_threshold: String(settings.free_delivery_threshold ?? '501.00'),
+        free_delivery_km: String(settings.free_delivery_km ?? '5.00'),
+        per_km_fee_beyond_free_km: String(settings.per_km_fee_beyond_free_km ?? '15.00'),
+        contact_phone: settings.contact_phone || '9027500401',
+        serviceable_pincodes: settings.serviceable_pincodes && settings.serviceable_pincodes.length > 0
+          ? settings.serviceable_pincodes.join(', ')
+          : '247777',
+        closed_days_of_week: Array.isArray(settings.closed_days_of_week) ? settings.closed_days_of_week : [6],
+        is_festival_season: settings.is_festival_season ?? false,
       });
     }
   }, [settings]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     setError(null);
     setSaveSuccess(false);
 
@@ -72,6 +90,8 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
     const minOrder = parseFloat(formData.min_order_value);
     const fee = parseFloat(formData.standard_delivery_fee);
     const freeThresh = parseFloat(formData.free_delivery_threshold);
+    const freeKm = parseFloat(formData.free_delivery_km);
+    const perKmFee = parseFloat(formData.per_km_fee_beyond_free_km);
     const pincodeArray = formData.serviceable_pincodes
       .split(',')
       .map((p) => p.trim())
@@ -81,17 +101,84 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
       setError('Delivery radius must be a positive number in kilometers.');
       return;
     }
+    if (isNaN(freeKm) || freeKm < 0) {
+      setError('Free delivery radius must be zero or a positive number.');
+      return;
+    }
+    if (radius < freeKm) {
+      setError('Maximum delivery radius cannot be less than the free delivery radius (5 km).');
+      return;
+    }
+    if (radius > 10.0) {
+      setError('Maximum delivery radius cannot exceed 10.00 km (strictly enforced by store policy).');
+      return;
+    }
+    if (isNaN(perKmFee) || perKmFee < 0) {
+      setError('Per-km delivery fee must be zero or a positive amount.');
+      return;
+    }
     if (isNaN(minOrder) || minOrder < 0) {
       setError('Minimum order value must be zero or a positive amount.');
       return;
     }
-    if (isNaN(fee) || fee < 0) {
-      setError('Delivery fee must be zero or a positive amount.');
+    if (minOrder < 501.0) {
+      setError('Minimum order value cannot be less than ₹501 (confirmed FreshKart business policy).');
       return;
     }
-    if (isNaN(freeThresh) || freeThresh < minOrder) {
-      setError('Free delivery threshold cannot be lower than the minimum order value.');
+
+    if (pincodeArray.length === 0) {
+      setError('At least one serviceable PIN code must be specified (e.g. 247777).');
       return;
+    }
+    const pinRegex = /^\d{6}$/;
+    for (const pin of pincodeArray) {
+      if (!pinRegex.test(pin)) {
+        setError(`Invalid postal PIN code: "${pin}". All serviceable PIN codes must be 6-digit numbers (e.g. 247777).`);
+        return;
+      }
+    }
+
+    // Latitude & Longitude validation
+    let parsedLat: number | null = null;
+    let parsedLon: number | null = null;
+    if (formData.latitude.trim() !== '') {
+      parsedLat = parseFloat(formData.latitude);
+      if (isNaN(parsedLat) || parsedLat < -90 || parsedLat > 90) {
+        setError('Latitude must be a valid coordinate between -90 and 90.');
+        return;
+      }
+    }
+    if (formData.longitude.trim() !== '') {
+      parsedLon = parseFloat(formData.longitude);
+      if (isNaN(parsedLon) || parsedLon < -180 || parsedLon > 180) {
+        setError('Longitude must be a valid coordinate between -180 and 180.');
+        return;
+      }
+    }
+
+    // Validate Indian mobile number format if phone is provided
+    const trimmedPhone = formData.contact_phone.trim();
+    let sanitizedPhone: string | null = null;
+    if (trimmedPhone !== '') {
+      const cleanedDigits = trimmedPhone.replace(/[\s-]/g, '');
+      const indianMobileRegex = /^(\+91|0)?[6-9]\d{9}$/;
+      if (!indianMobileRegex.test(cleanedDigits)) {
+        setError('Store dispatch phone must be a valid 10-digit Indian mobile number (e.g. 9027500401 or +919027500401).');
+        return;
+      }
+      sanitizedPhone = cleanedDigits;
+    }
+
+    // Safety checks: Prevent enabling live ordering while mandatory configuration is incomplete
+    if (formData.is_store_open) {
+      if (parsedLat === null || parsedLon === null) {
+        setError('Safety Check: Physical store coordinates (Latitude & Longitude) must be provided before opening the store for live orders.');
+        return;
+      }
+      if (!sanitizedPhone) {
+        setError('Safety Check: Store dispatch contact phone must be configured before opening the store for live orders.');
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -99,16 +186,20 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
       await onUpdateSettings({
         store_name: formData.store_name.trim(),
         store_address: formData.store_address.trim(),
-        latitude: parseFloat(formData.latitude),
-        longitude: parseFloat(formData.longitude),
+        latitude: parsedLat,
+        longitude: parsedLon,
         delivery_radius_km: radius,
         is_store_open: formData.is_store_open,
         is_delivery_available: formData.is_delivery_available,
         min_order_value: minOrder,
         standard_delivery_fee: fee,
         free_delivery_threshold: freeThresh,
-        contact_phone: formData.contact_phone.trim(),
+        free_delivery_km: freeKm,
+        per_km_fee_beyond_free_km: perKmFee,
+        contact_phone: sanitizedPhone,
         serviceable_pincodes: pincodeArray,
+        closed_days_of_week: formData.closed_days_of_week,
+        is_festival_season: formData.is_festival_season,
       });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 4000);
@@ -133,7 +224,7 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-[#17251C]">Store & Dispatch Settings</h1>
         <p className="text-sm text-gray-500">
-          Configure operating hours, delivery zone radius, and minimum order checkout rules.
+          Configure operating hours, weekly schedule, delivery fee tiers, and serviceable PIN codes.
         </p>
       </div>
 
@@ -152,6 +243,37 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Store & Owner Details Card */}
+        <div className="rounded-2xl border border-[#E0EFE4] bg-white p-6 shadow-xs space-y-4">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500 flex items-center space-x-2">
+            <Store className="h-4 w-4 text-[#168447]" />
+            <span>Store & Owner Details</span>
+          </h2>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Store Name</label>
+              <input
+                type="text"
+                value={formData.store_name}
+                onChange={(e) => setFormData({ ...formData, store_name: e.target.value })}
+                required
+                disabled={isSaving}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Store Owner / Proprietor</label>
+              <div className="flex items-center space-x-2 rounded-xl border border-gray-200 bg-gray-50/70 p-2.5 text-xs text-[#17251C]">
+                <User className="h-4 w-4 text-gray-400" />
+                <span className="font-semibold">{formData.owner_name}</span>
+                <span className="text-[11px] text-gray-400 ml-auto">(Confirmed)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Master Toggles: Store Status & Delivery Availability */}
         <div className="rounded-2xl border border-[#E0EFE4] bg-white p-6 shadow-xs space-y-4">
           <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500">
@@ -186,7 +308,8 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
                 type="checkbox"
                 checked={formData.is_store_open}
                 onChange={(e) => setFormData({ ...formData, is_store_open: e.target.checked })}
-                className="h-5 w-5 rounded text-[#168447] focus:ring-[#168447]"
+                disabled={isSaving}
+                className="h-5 w-5 rounded text-[#168447] focus:ring-[#168447] disabled:opacity-50"
               />
             </div>
 
@@ -205,11 +328,11 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
                   }`}
                 />
                 <div>
-                  <p className="text-xs font-bold text-[#17251C]">Delivery Partner Service</p>
+                  <p className="text-xs font-bold text-[#17251C]">Delivery Service</p>
                   <p className="text-[11px] text-gray-500">
                     {formData.is_delivery_available
-                      ? 'Riders active and delivering'
-                      : 'Delivery temporarily halted (e.g. rain/shortage)'}
+                      ? 'Accepting delivery orders'
+                      : 'Delivery temporarily paused'}
                   </p>
                 </div>
               </div>
@@ -217,22 +340,113 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
                 type="checkbox"
                 checked={formData.is_delivery_available}
                 onChange={(e) => setFormData({ ...formData, is_delivery_available: e.target.checked })}
-                className="h-5 w-5 rounded text-blue-600 focus:ring-blue-600"
+                disabled={isSaving}
+                className="h-5 w-5 rounded text-blue-600 focus:ring-blue-600 disabled:opacity-50"
               />
             </div>
           </div>
         </div>
 
-        {/* Pricing, Checkout Rules & Service Radius */}
+        {/* Weekly Schedule & Festival Season Override Card */}
+        <div className="rounded-2xl border border-[#E0EFE4] bg-white p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500 flex items-center space-x-2">
+              <Calendar className="h-4 w-4 text-[#168447]" />
+              <span>Weekly Schedule & Festival Season Mode</span>
+            </h2>
+            <span className="text-[11px] px-2.5 py-1 rounded-full font-medium bg-[#EAF7EE] text-[#168447]">
+              Timezone: Asia/Kolkata (IST)
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Configurable Weekly Holidays */}
+            <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-4">
+              <p className="text-xs font-bold text-[#17251C] mb-2">Weekly Closed Days (Holiday)</p>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { iso: 7, label: 'Sun' },
+                  { iso: 1, label: 'Mon' },
+                  { iso: 2, label: 'Tue' },
+                  { iso: 3, label: 'Wed' },
+                  { iso: 4, label: 'Thu' },
+                  { iso: 5, label: 'Fri' },
+                  { iso: 6, label: 'Sat' },
+                ].map((d) => {
+                  const isClosed = formData.closed_days_of_week.includes(d.iso);
+                  return (
+                    <button
+                      key={d.iso}
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          closed_days_of_week: isClosed
+                            ? prev.closed_days_of_week.filter((x) => x !== d.iso)
+                            : [...prev.closed_days_of_week, d.iso].sort((a, b) => a - b),
+                        }));
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                        isClosed
+                          ? 'border-red-300 bg-red-100 text-red-700'
+                          : 'border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50'
+                      }`}
+                    >
+                      {d.label} {isClosed ? '(Off)' : '(Open)'}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[10px] text-gray-500">
+                Default: Saturday closed normally, Sunday–Friday open. Festival Mode overrides weekly holidays.
+              </p>
+            </div>
+
+            {/* Festival Season Mode Override Switch */}
+            <div
+              className={`flex items-center justify-between rounded-xl border p-4 transition ${
+                formData.is_festival_season
+                  ? 'border-amber-300 bg-amber-50/70'
+                  : 'border-gray-200 bg-white'
+              }`}
+            >
+              <div className="flex items-center space-x-3">
+                <Sparkles
+                  className={`h-5 w-5 ${
+                    formData.is_festival_season ? 'text-amber-600' : 'text-gray-400'
+                  }`}
+                />
+                <div>
+                  <p className="text-xs font-bold text-[#17251C]">Festival Season Mode</p>
+                  <p className="text-[11px] text-gray-500">
+                    {formData.is_festival_season
+                      ? 'ACTIVE: Open all 7 days (Saturday closure bypassed)'
+                      : 'Inactive: Standard Saturday closure in effect'}
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={formData.is_festival_season}
+                onChange={(e) => setFormData({ ...formData, is_festival_season: e.target.checked })}
+                disabled={isSaving}
+                className="h-5 w-5 rounded text-amber-600 focus:ring-amber-500 disabled:opacity-50"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Pricing, Checkout Rules & Distance-Based Delivery Fee */}
         <div className="rounded-2xl border border-[#E0EFE4] bg-white p-6 shadow-xs space-y-4">
           <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500">
-            Checkout Limits & Delivery Pricing
+            Checkout Limits & Tiered Delivery Pricing
           </h2>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Minimum Order Value (₹)
+                Minimum Order Amount (₹)
               </label>
               <input
                 type="number"
@@ -241,61 +455,65 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
                 value={formData.min_order_value}
                 onChange={(e) => setFormData({ ...formData, min_order_value: e.target.value })}
                 required
-                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
+                disabled={isSaving}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
               />
-              <p className="mt-1 text-[11px] text-gray-400">Cart subtotal must exceed this to checkout.</p>
+              <p className="mt-1 text-[11px] text-gray-400">Cart subtotal must be at least ₹501 to place order.</p>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Standard Delivery Fee (₹)
+                Free Delivery Distance (km)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                value={formData.free_delivery_km}
+                onChange={(e) => setFormData({ ...formData, free_delivery_km: e.target.value })}
+                required
+                disabled={isSaving}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
+              />
+              <p className="mt-1 text-[11px] text-gray-400">Orders within this distance receive free delivery.</p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">
+                Fee Beyond Free Distance (₹ / started km)
               </label>
               <input
                 type="number"
                 step="1"
                 min="0"
-                value={formData.standard_delivery_fee}
-                onChange={(e) => setFormData({ ...formData, standard_delivery_fee: e.target.value })}
+                value={formData.per_km_fee_beyond_free_km}
+                onChange={(e) => setFormData({ ...formData, per_km_fee_beyond_free_km: e.target.value })}
                 required
-                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
+                disabled={isSaving}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
               />
-              <p className="mt-1 text-[11px] text-gray-400">Flat fee charged on orders below threshold.</p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Free Delivery Above (₹)
-              </label>
-              <input
-                type="number"
-                step="1"
-                min="0"
-                value={formData.free_delivery_threshold}
-                onChange={(e) => setFormData({ ...formData, free_delivery_threshold: e.target.value })}
-                required
-                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
-              />
-              <p className="mt-1 text-[11px] text-gray-400">Orders exceeding this amount receive free delivery.</p>
+              <p className="mt-1 text-[11px] text-gray-400">Calculated as CEIL(distance - 5.0) × ₹15 (Max ₹75 at 10.0 km).</p>
             </div>
           </div>
 
           <div className="border-t border-gray-100 pt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Operational Delivery Radius (Kilometers)
+                Maximum Delivery Radius (Kilometers)
               </label>
               <input
                 type="number"
-                step="0.1"
-                min="0.5"
-                max="25"
+                step="0.5"
+                min="5"
+                max="10"
                 value={formData.delivery_radius_km}
                 onChange={(e) => setFormData({ ...formData, delivery_radius_km: e.target.value })}
                 required
-                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
+                disabled={isSaving}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
               />
               <p className="mt-1 text-[11px] text-gray-400">
-                Customers outside this radius are blocked at checkout by the atomic RPC.
+                Outer boundary (Strict ceiling: 10.00 km). Orders beyond this radius are rejected. Must be between 5.0 km and 10.0 km.
               </p>
             </div>
 
@@ -304,13 +522,14 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
                 Store Dispatch Phone Number
               </label>
               <input
-                type="text"
+                type="tel"
+                placeholder="e.g. 9027500401"
                 value={formData.contact_phone}
                 onChange={(e) => setFormData({ ...formData, contact_phone: e.target.value })}
-                required
-                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
+                disabled={isSaving}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
               />
-              <p className="mt-1 text-[11px] text-gray-400">For rider communications and support.</p>
+              <p className="mt-1 text-[11px] text-gray-400">Official store contact for dispatch and rider coordination.</p>
             </div>
           </div>
 
@@ -322,11 +541,12 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
               type="text"
               value={formData.serviceable_pincodes}
               onChange={(e) => setFormData({ ...formData, serviceable_pincodes: e.target.value })}
-              placeholder="Enter comma-separated PIN codes (e.g. 110001, 110002)"
-              className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
+              placeholder="e.g. 247777"
+              disabled={isSaving}
+              className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
             />
             <p className="mt-1 text-[11px] text-gray-400">
-              Only customer delivery addresses within these configured postal codes will be serviceable.
+              Only addresses within these postal codes are serviceable (Thana Bhawan: 247777).
             </p>
           </div>
         </div>
@@ -344,7 +564,8 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
               value={formData.store_address}
               onChange={(e) => setFormData({ ...formData, store_address: e.target.value })}
               required
-              className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447]"
+              disabled={isSaving}
+              className="w-full rounded-xl border border-gray-200 p-2.5 text-xs text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -353,21 +574,58 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
               <label className="block text-xs font-semibold text-gray-700 mb-1">Hub Latitude</label>
               <input
                 type="text"
+                placeholder="Leave blank until verified (e.g. 29.5854896)"
                 value={formData.latitude}
                 onChange={(e) => setFormData({ ...formData, latitude: e.target.value })}
-                required
-                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs font-mono text-[#17251C] outline-none focus:border-[#168447]"
+                disabled={isSaving}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs font-mono text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Hub Longitude</label>
               <input
                 type="text"
+                placeholder="Leave blank until verified (e.g. 77.4168883)"
                 value={formData.longitude}
                 onChange={(e) => setFormData({ ...formData, longitude: e.target.value })}
-                required
-                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs font-mono text-[#17251C] outline-none focus:border-[#168447]"
+                disabled={isSaving}
+                className="w-full rounded-xl border border-gray-200 p-2.5 text-xs font-mono text-[#17251C] outline-none focus:border-[#168447] disabled:bg-gray-100 disabled:cursor-not-allowed"
               />
+            </div>
+          </div>
+          <p className="text-[11px] text-amber-700 bg-amber-50 p-3 rounded-xl border border-amber-200">
+            Note: Store ordering remains safely paused until verified physical coordinates are saved. Do not enter guessed coordinates.
+          </p>
+        </div>
+
+        {/* GPS Distance & Serviceability Policy Card */}
+        <div className="rounded-2xl border border-[#E0EFE4] bg-white p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500 flex items-center space-x-2">
+              <ShieldCheck className="h-4 w-4 text-[#168447]" />
+              <span>Automatic GPS Checkout &amp; Distance Pricing Policy</span>
+            </h2>
+            <span className="text-[11px] px-2.5 py-1 rounded-full font-semibold bg-emerald-100 text-emerald-800">
+              Zero Paid Geocoding APIs
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-4 space-y-1.5">
+              <p className="text-xs font-bold text-[#17251C]">Customer GPS Capture</p>
+              <p className="text-[11px] text-gray-500">
+                During checkout, the mobile app automatically captures foreground GPS coordinates (lat/lon + accuracy). An immutable address snapshot is saved with every order for Google Maps &amp; WhatsApp dispatch.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-4 space-y-1.5">
+              <p className="text-xs font-bold text-[#17251C] flex items-center space-x-1.5">
+                <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Server-Authoritative Distance &amp; Fee</span>
+              </p>
+              <p className="text-[11px] text-gray-500">
+                Orders are validated server-side via Haversine distance from Thana Bhawan: free up to {formData.free_delivery_km} km, ₹{formData.per_km_fee_beyond_free_km} per started km beyond, max {formData.delivery_radius_km} km radius. No manual pre-approval blocks checkout.
+              </p>
             </div>
           </div>
         </div>
@@ -377,14 +635,17 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
           <button
             type="submit"
             disabled={isSaving}
-            className="inline-flex items-center space-x-2 rounded-xl bg-[#168447] px-6 py-3 text-xs font-bold text-white shadow-sm hover:bg-[#105C35] disabled:opacity-50 transition"
+            className="inline-flex items-center space-x-2 rounded-xl bg-[#168447] px-6 py-3 text-xs font-bold text-white shadow-sm hover:bg-[#105C35] disabled:opacity-50 disabled:cursor-not-allowed transition"
           >
-            <Save className="h-4 w-4" />
-            <span>{isSaving ? 'Updating Store...' : 'Save All Settings'}</span>
+            {isSaving ? (
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+            ) : (
+              <Save className="h-4 w-4" />
+            )}
+            <span>{isSaving ? 'Saving Configuration...' : 'Save Store Controls'}</span>
           </button>
         </div>
       </form>
     </div>
   );
 };
-

@@ -14,12 +14,16 @@ interface NavbarProps {
   isStoreOpen: boolean;
   onToggleStoreOpen: () => void;
   isStoreLoading: boolean;
+  storeName?: string;
+  storeAddress?: string;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   isStoreOpen,
   onToggleStoreOpen,
   isStoreLoading,
+  storeName = 'FreshKart',
+  storeAddress,
 }) => {
   const { profile, signOut } = useAuth();
   const [isMuted, setIsMuted] = useState<boolean>(orderChime.getMuted());
@@ -41,12 +45,14 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
         <div>
           <div className="flex items-center space-x-2">
-            <span className="text-lg font-bold tracking-tight text-[#17251C]">FreshKart</span>
+            <span className="text-lg font-bold tracking-tight text-[#17251C]">{storeName}</span>
             <span className="rounded-full bg-[#EAF7EE] px-2 py-0.5 text-xs font-semibold text-[#168447]">
               Operations Hub
             </span>
           </div>
-          <p className="hidden text-xs text-gray-500 sm:block">Koramangala Dark Store #1</p>
+          <p className="hidden text-xs text-gray-500 sm:block">
+            {storeAddress ? (storeAddress.length > 45 ? storeAddress.slice(0, 45) + '…' : storeAddress) : 'Thana Bhawan Dispatch Hub (PIN: 247777)'}
+          </p>
         </div>
       </div>
 

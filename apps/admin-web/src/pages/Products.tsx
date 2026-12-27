@@ -12,7 +12,11 @@ import {
   DollarSign
 } from 'lucide-react';
 import type { Database } from '@freshkart/shared';
-import { uploadProductImage, validateProductImage } from '../services/storageService';
+import {
+  uploadProductImage,
+  validateProductImage,
+  resolveStorageImageUrl,
+} from '../services/storageService';
 
 type Product = Database['public']['Tables']['products']['Row'];
 type Category = Database['public']['Tables']['categories']['Row'];
@@ -101,7 +105,7 @@ export const Products: React.FC<ProductsProps> = ({
       is_active: p.is_active,
     });
     setImageFile(null);
-    setImagePreview(p.image_url || null);
+    setImagePreview(resolveStorageImageUrl(p.image_url));
     setFormError(null);
   };
 
@@ -168,7 +172,10 @@ export const Products: React.FC<ProductsProps> = ({
           setIsSubmitting(false);
           return;
         }
-        if (uploadResult.url) {
+        if (uploadResult.path) {
+          // Store environment-independent storage object path in DB for future uploads
+          finalImageUrl = uploadResult.path;
+        } else if (uploadResult.url) {
           finalImageUrl = uploadResult.url;
         }
       }
@@ -286,7 +293,7 @@ export const Products: React.FC<ProductsProps> = ({
                       <td className="py-3 px-4">
                         <div className="flex items-center space-x-3">
                           <img
-                            src={p.image_url || 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100'}
+                            src={resolveStorageImageUrl(p.image_url) || 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100'}
                             alt={p.name}
                             className="h-10 w-10 rounded-lg object-cover border border-gray-100"
                           />

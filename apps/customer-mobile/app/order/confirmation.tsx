@@ -5,6 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CheckCircle2, ShoppingBag, ArrowRight, Home, MapPin, ShieldCheck, Clock } from 'lucide-react-native';
 import { colors } from '../../src/theme/colors';
 import { useOrderTracking } from '../../src/hooks/useOrderTracking';
+import { ORDER_STATUS_LABELS } from '@freshkart/shared';
 
 export default function OrderConfirmationScreen() {
   const router = useRouter();
@@ -56,7 +57,7 @@ export default function OrderConfirmationScreen() {
                   <Text style={styles.orderNumber}>{order.order_number}</Text>
                 </View>
                 <View style={styles.statusPill}>
-                  <Text style={styles.statusText}>{order.status}</Text>
+                  <Text style={styles.statusText}>{ORDER_STATUS_LABELS[order.status] || order.status}</Text>
                 </View>
               </View>
 
@@ -122,7 +123,9 @@ export default function OrderConfirmationScreen() {
                 <Text style={styles.billValue}>₹{Number(order.subtotal).toFixed(2)}</Text>
               </View>
               <View style={styles.billRow}>
-                <Text style={styles.billLabel}>Standard Delivery Fee</Text>
+                <Text style={styles.billLabel}>
+                  Delivery Fee{order.distance_km !== null && order.distance_km !== undefined ? ` (${Number(order.distance_km).toFixed(2)} km)` : ''}
+                </Text>
                 <Text style={styles.billValue}>
                   {Number(order.delivery_fee) === 0 ? 'FREE' : `₹${Number(order.delivery_fee).toFixed(2)}`}
                 </Text>

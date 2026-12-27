@@ -1,6 +1,6 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { MapPin, Home, Briefcase, Tag, Check, Trash2, Edit3 } from 'lucide-react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { MapPin, Home, Briefcase, Tag, Check, Trash2, Edit3, ShieldCheck, AlertCircle, Clock, XCircle } from 'lucide-react-native';
 import { colors } from '../theme/colors';
 import type { Address } from '../hooks/useAddresses';
 
@@ -11,6 +11,8 @@ interface AddressCardProps {
   onEdit?: () => void;
   onDelete?: () => void;
   onSetDefault?: () => void;
+  onVerify?: () => void;
+  isVerifying?: boolean;
   selectable?: boolean;
 }
 
@@ -21,6 +23,8 @@ export function AddressCard({
   onEdit,
   onDelete,
   onSetDefault,
+  onVerify,
+  isVerifying = false,
   selectable = false,
 }: AddressCardProps) {
   const getIcon = () => {
@@ -34,14 +38,18 @@ export function AddressCard({
     }
   };
 
+  const isInteractive = selectable || Boolean(onSelect);
+
   return (
     <TouchableOpacity
       style={[
         styles.card,
         isSelected && styles.cardSelected,
       ]}
-      onPress={selectable ? onSelect : undefined}
-      activeOpacity={selectable ? 0.7 : 1}
+      onPress={isInteractive ? onSelect : undefined}
+      activeOpacity={isInteractive ? 0.75 : 1}
+      accessibilityRole={isInteractive ? 'radio' : undefined}
+      accessibilityState={isInteractive ? { selected: Boolean(isSelected) } : undefined}
     >
       {/* Top Header Row */}
       <View style={styles.topRow}>
@@ -55,9 +63,9 @@ export function AddressCard({
           )}
         </View>
 
-        {selectable && isSelected && (
-          <View style={styles.selectedCircle}>
-            <Check color={colors.textInverse} size={12} />
+        {isInteractive && (
+          <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
+            {isSelected && <View style={styles.radioInner} />}
           </View>
         )}
       </View>
@@ -80,6 +88,24 @@ export function AddressCard({
         <Text style={styles.cityText}>
           {address.city}, {address.state} - {address.pincode}
         </Text>
+      </View>
+
+      {/* GPS Location Status Pill */}
+      <View style={styles.verificationRow}>
+        {address.latitude !== null && address.longitude !== null ? (
+          <View style={styles.verifiedBadge}>
+            <ShieldCheck color={colors.primary} size={13} />
+            <Text style={styles.verifiedText}>
+              GPS Captured ({Number(address.latitude).toFixed(4)}, {Number(address.longitude).toFixed(4)})
+              {address.gps_accuracy ? ` • ±${Math.round(Number(address.gps_accuracy))}m` : ''}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.unverifiedBadge}>
+            <Clock color="#92400E" size={13} />
+            <Text style={styles.unverifiedText}>GPS Required — Tap Edit to capture location</Text>
+          </View>
+        )}
       </View>
 
       {/* Action Footer */}
@@ -125,6 +151,7 @@ const styles = StyleSheet.create({
   },
   cardSelected: {
     borderColor: colors.primary,
+    borderWidth: 2,
     backgroundColor: colors.primaryLight,
   },
   topRow: {
@@ -165,13 +192,24 @@ const styles = StyleSheet.create({
     color: colors.primary,
     letterSpacing: 0.5,
   },
-  selectedCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: colors.primary,
+  radioOuter: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: '#CBD5E1',
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  radioOuterSelected: {
+    borderColor: colors.primary,
+  },
+  radioInner: {
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    backgroundColor: colors.primary,
   },
   recipientRow: {
     flexDirection: 'row',
@@ -208,12 +246,76 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginTop: 2,
   },
+  verificationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+  },
+  verifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryLight,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  verifiedText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  unverifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  unverifiedText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  rejectedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FDECEC',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  rejectedText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.danger,
+  },
+  verifyBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  verifyBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primary,
+  },
   actionFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 12,
-    paddingTop: 10,
+    marginTop: 10,
+    paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: colors.borderSubtle,
   },

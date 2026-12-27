@@ -16,6 +16,7 @@ import { useProducts } from '../../src/hooks/useProducts';
 import { ProductCard } from '../../src/components/ProductCard';
 import { LoadingSkeleton } from '../../src/components/LoadingSkeleton';
 import { EmptyState } from '../../src/components/EmptyState';
+import { resolveImageUrl } from '../../src/utils/resolveImageUrl';
 
 export default function CategoriesScreen() {
   const { categories, loading: catLoading, error: catError, refetch: refetchCategories } = useCategories();
@@ -30,6 +31,7 @@ export default function CategoriesScreen() {
   } = useProducts();
 
   const [refreshing, setRefreshing] = useState(false);
+  const [failedCategoryImages, setFailedCategoryImages] = useState<Record<string, boolean>>({});
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -106,6 +108,8 @@ export default function CategoriesScreen() {
 
             {categories.map((cat) => {
               const isSelected = selectedCategory?.id === cat.id;
+              const resolvedCatImageUrl = resolveImageUrl(cat.image_url);
+              const showCatImage = Boolean(resolvedCatImageUrl) && !failedCategoryImages[cat.id];
               return (
                 <TouchableOpacity
                   key={cat.id}
@@ -119,11 +123,14 @@ export default function CategoriesScreen() {
                       isSelected && styles.categoryIconCircleActive,
                     ]}
                   >
-                    {cat.image_url ? (
+                    {showCatImage && resolvedCatImageUrl ? (
                       <Image
-                        source={{ uri: cat.image_url }}
+                        source={{ uri: resolvedCatImageUrl }}
                         style={styles.categoryImage}
                         resizeMode="cover"
+                        onError={() =>
+                          setFailedCategoryImages((prev) => ({ ...prev, [cat.id]: true }))
+                        }
                       />
                     ) : (
                       <Layers

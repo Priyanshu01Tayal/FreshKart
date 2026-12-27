@@ -9,6 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Plus, MapPin, AlertTriangle } from 'lucide-react-native';
 import { colors } from '../../src/theme/colors';
 import { useAddresses, Address, AddressInput } from '../../src/hooks/useAddresses';
@@ -19,11 +20,17 @@ import { EmptyState } from '../../src/components/EmptyState';
 import { LoadingSkeleton } from '../../src/components/LoadingSkeleton';
 
 export default function AddressesScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ mode?: string; returnTo?: string }>();
+  const isSelectMode = params.mode === 'select' || params.returnTo === '/checkout';
+
   const profile = useAuthStore((state) => state.profile);
   const user = useAuthStore((state) => state.user);
 
   const {
     addresses,
+    selectedAddressId,
+    setSelectedAddressId,
     loading,
     error,
     refetch,
@@ -80,11 +87,30 @@ export default function AddressesScreen() {
     }
   };
 
+  const handleVerify = (addr: Address) => {
+    handleOpenEdit(addr);
+  };
+
+  const handleSelectAddress = (addr: Address) => {
+    setSelectedAddressId(addr.id);
+    if (isSelectMode) {
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace((params.returnTo || '/checkout') as any);
+      }
+    }
+  };
+
   const handleSaveModal = async (data: AddressInput) => {
     if (editingAddress) {
       return updateAddress(editingAddress.id, data);
     } else {
-      return addAddress(data);
+      const res = await addAddress(data);
+      if (res.success && res.data && isSelectMode) {
+        setSelectedAddressId(res.data.id);
+      }
+      return res;
     }
   };
 
@@ -140,9 +166,13 @@ export default function AddressesScreen() {
             <AddressCard
               key={item.id}
               address={item}
+              selectable
+              isSelected={selectedAddressId === item.id}
+              onSelect={() => handleSelectAddress(item)}
               onEdit={() => handleOpenEdit(item)}
               onDelete={() => handleDelete(item)}
               onSetDefault={() => handleSetDefault(item)}
+              onVerify={() => handleVerify(item)}
             />
           ))
         )}

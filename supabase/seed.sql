@@ -4,9 +4,10 @@
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
--- 1. Singleton Store Settings (Koramangala, Bengaluru Hub)
+-- 1. Singleton Store Settings (Thana Bhawan, Shamli Hub)
 -- ----------------------------------------------------------------------------
 INSERT INTO public.store_settings (
+    singleton_guard,
     store_name,
     store_address,
     latitude,
@@ -17,19 +18,30 @@ INSERT INTO public.store_settings (
     min_order_value,
     standard_delivery_fee,
     free_delivery_threshold,
-    contact_phone
+    free_delivery_km,
+    per_km_fee_beyond_free_km,
+    closed_days_of_week,
+    is_festival_season,
+    contact_phone,
+    serviceable_pincodes
 ) VALUES (
-    'FreshKart Central Hub - Koramangala',
-    '124, 80 Feet Road, 4th Block, Koramangala, Bengaluru, Karnataka 560034',
-    12.9345330,
-    77.6265790,
+    true,
+    'FreshKart',
+    'In front of Satyam Jewellers, Chowk Bazar, Thana Bhawan, Shamli, Uttar Pradesh – 247777.',
+    29.5854896,
+    77.4168883,
+    10.00,
+    true,
+    true,
+    501.00,
+    0.00,
+    501.00,
     5.00,
-    true,
-    true,
-    99.00,
-    25.00,
-    299.00,
-    '+919876543210'
+    15.00,
+    ARRAY[6],
+    false,
+    '9027500401',
+    ARRAY['247777']
 )
 ON CONFLICT (singleton_guard) DO UPDATE SET
     store_name = EXCLUDED.store_name,
@@ -42,7 +54,12 @@ ON CONFLICT (singleton_guard) DO UPDATE SET
     min_order_value = EXCLUDED.min_order_value,
     standard_delivery_fee = EXCLUDED.standard_delivery_fee,
     free_delivery_threshold = EXCLUDED.free_delivery_threshold,
-    contact_phone = EXCLUDED.contact_phone;
+    free_delivery_km = EXCLUDED.free_delivery_km,
+    per_km_fee_beyond_free_km = EXCLUDED.per_km_fee_beyond_free_km,
+    closed_days_of_week = EXCLUDED.closed_days_of_week,
+    is_festival_season = EXCLUDED.is_festival_season,
+    contact_phone = EXCLUDED.contact_phone,
+    serviceable_pincodes = EXCLUDED.serviceable_pincodes;
 
 -- ----------------------------------------------------------------------------
 -- 2. Grocery Categories
